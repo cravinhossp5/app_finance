@@ -50,7 +50,7 @@ function parseDataBR(dataStr) {
   return null;
 }
 
-const isAutoMacro = (item) => safeString(item?.dados?.[12]).toUpperCase().includes('[AUTO]');
+const isAutoSync = (item) => safeString(item?.dados?.[12]).toUpperCase().includes('[AUTO]');
 const cleanDateStr = (val) => safeString(val).replace(/\s*\[AUTO\]/gi, '').trim();
 
 function formatDateToBR(dateObj) {
@@ -216,15 +216,19 @@ function cobrarWhatsApp(nome, valor, vencimentoStr, descricao = '') {
 // ==========================================
 export default function Dashboard() {
   const [isGlobalLoading, setIsGlobalLoading] = useState(true);
+  const [showSplash, setShowSplash] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard'); 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalType, setModalType] = useState(''); 
   const [editItem, setEditItem] = useState(null); 
+  const [editAtivoVar, setEditAtivoVar] = useState(null);
+  const [editOrdemItem, setEditOrdemItem] = useState(null);
   const [resgateAtivoTipo, setResgateAtivoTipo] = useState('');
   const [devedorPreSelecionado, setDevedorPreSelecionado] = useState('');
   const [subtipoContaPre, setSubtipoContaPre] = useState('Conta Fixa');
   const [syncStatus, setSyncStatus] = useState('synced'); 
   const [notification, setNotification] = useState(null);
+  const [pushBanner, setPushBanner] = useState(null);
   const [customDialog, setCustomDialog] = useState(null);
   const [hideValues, setHideValues] = useState(false);
   const [cdiMensal, setCdiMensal] = useState(0.0115);
@@ -233,7 +237,7 @@ export default function Dashboard() {
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsTabInicial, setSettingsTabInicial] = useState('perfil');
+  const [settingsTabInicial, setSettingsTabInicial] = useState('geral');
   const [theme, setTheme] = useState('dark');
   const [savedPin, setSavedPin] = useState('');
   const [isLocked, setIsLocked] = useState(false);
@@ -284,7 +288,54 @@ export default function Dashboard() {
   const [clienteAtivo, setClienteAtivo] = useState(null);
   const [carteiraDetalhe, setCarteiraDetalhe] = useState(null);
 
+  const aplicarSnapshotDados = (d, engine = 'supabase') => {
+    if (!d) return;
+    setDbEngine(engine);
+    setAtivosVariaveis(d.DB_Investimentos_Variaveis || []);
+    setAtivosFixos(d.DB_Investimentos_Fixos || []);
+    setGastosCartao(d.bdLancamentos || []);
+    setDevedores(d.bdDevedores || []);
+    setSalarios(d.bdRendas || []);
+    setHistoricoOrdens(d.DB_Historico_Ordens || []);
+    processarBancos(d.meus_bancos || []);
+    if (Array.isArray(d.bancos_contas)) setBancosContas(d.bancos_contas);
+    if (Array.isArray(d.amortizacoes_historico)) setAmortizacoesHistorico(d.amortizacoes_historico);
+    if (Array.isArray(d.notificacoes_log)) setNotificacoesLog(d.notificacoes_log);
+    if (d.push_status && typeof d.push_status === 'object') setPushStatus(d.push_status);
+    if (d.app_settings && typeof d.app_settings === 'object') {
+      setAppSettings(prev => ({ ...prev, ...d.app_settings }));
+      if (d.app_settings.metaPatrimonio) setMetaPatrimonio(Number(d.app_settings.metaPatrimonio));
+      try { localStorage.setItem('appfinance_settings', JSON.stringify(d.app_settings)); } catch (_) {}
+    }
+    if (Array.isArray(d.regras_lugares)) {
+      const limpas = d.regras_lugares.filter(r => !['default_opea', 'default_nelson', 'regra_opea', 'regra_nelson'].includes(r?.id));
+      setRegrasLugares(limpas);
+      try { localStorage.setItem('appfinance_regras_lugares', JSON.stringify(limpas)); } catch (_) {}
+    }
+    if (Array.isArray(d.dividas_futuras)) {
+      setDividasFuturas(d.dividas_futuras);
+      try { localStorage.setItem('appfinance_dividas_futuras', JSON.stringify(d.dividas_futuras)); } catch (_) {}
+    }
+  };
+
+  const exibirBannerPush = (bannerData) => {
+    setPushBanner({
+      id: Date.now(),
+      title: bannerData?.title || 'AppFinance Banking',
+      body: bannerData?.body || '',
+      url: bannerData?.url || '/',
+      hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    });
+  };
+
   useEffect(() => {
+    if (!pushBanner) return;
+    const t = setTimeout(() => setPushBanner(null), 4600);
+    return () => clearTimeout(t);
+  }, [pushBanner]);
+
+  useEffect(() => {
+    let hadCache = false;
     try {
       const pin = localStorage.getItem('appfinance_pin');
       if (pin) {
@@ -307,8 +358,18 @@ export default function Dashboard() {
         const meta = localStorage.getItem('appfinance_meta');
         if (meta && !isNaN(Number(meta))) setMetaPatrimonio(Number(meta));
       }
+      // Hidratação instantânea (0ms) via cache local (Stale-While-Revalidate)
+      const rawCache = localStorage.getItem('appfinance_cache_v3');
+      if (rawCache) {
+        const parsedCache = JSON.parse(rawCache);
+        if (parsedCache && parsedCache.data) {
+          aplicarSnapshotDados(parsedCache.data, parsedCache.db_engine || 'supabase');
+          setIsGlobalLoading(false);
+          hadCache = true;
+        }
+      }
       const rawRegras = localStorage.getItem('appfinance_regras_lugares');
-      if (rawRegras) {
+      if (rawRegras && !hadCache) {
         const parsedRegras = JSON.parse(rawRegras);
         if (Array.isArray(parsedRegras)) {
           const limpas = parsedRegras.filter(r => !['default_opea', 'default_nelson', 'regra_opea', 'regra_nelson'].includes(r?.id));
@@ -316,7 +377,7 @@ export default function Dashboard() {
         }
       }
       const rawDividas = localStorage.getItem('appfinance_dividas_futuras');
-      if (rawDividas) {
+      if (rawDividas && !hadCache) {
         const parsedDividas = JSON.parse(rawDividas);
         if (Array.isArray(parsedDividas)) setDividasFuturas(parsedDividas);
       }
@@ -331,11 +392,20 @@ export default function Dashboard() {
         if (txtShare) setComprovanteTextoInicial(txtShare);
         setIsComprovanteOpen(true);
       }
-      // Registra Service Worker do PWA para Web Push nativo
+      // Registra Service Worker do PWA + ouve banners Push heads-up em tempo real
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
+        const onSwMsg = (ev) => {
+          if (ev.data?.type === 'APPFINANCE_PUSH_BANNER' && ev.data?.payload) {
+            exibirBannerPush(ev.data.payload);
+          }
+        };
+        navigator.serviceWorker.addEventListener('message', onSwMsg);
       }
     } catch (_) {}
+
+    const splashTimer = setTimeout(() => setShowSplash(false), hadCache ? 520 : 950);
+    return () => clearTimeout(splashTimer);
   }, []);
 
   const toggleTheme = () => {
@@ -374,7 +444,7 @@ export default function Dashboard() {
     setInfoBancos(dadosBancos);
   };
 
-  const fetchDados = async (silent = false) => {
+  const fetchDados = async (silent = false, forceQuotes = false) => {
     if (!silent) setSyncStatus('syncing');
     try {
       fetch('https://api.binance.com/api/v3/ticker/price')
@@ -404,62 +474,35 @@ export default function Dashboard() {
       const resUnificada = await fetch('/api/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'listar_tudo' })
+        body: JSON.stringify({ action: 'listar_tudo', forceQuotes })
       }).then(r => r.json()).catch(() => null);
 
       if (resUnificada?.success && resUnificada.data) {
-        const d = resUnificada.data;
-        setDbEngine(resUnificada.db_engine || 'supabase');
-        setAtivosVariaveis(d.DB_Investimentos_Variaveis || []);
-        setAtivosFixos(d.DB_Investimentos_Fixos || []);
-        setGastosCartao(d.bdLancamentos || []);
-        setDevedores(d.bdDevedores || []);
-        setSalarios(d.bdRendas || []);
-        setHistoricoOrdens(d.DB_Historico_Ordens || []);
-        processarBancos(d.meus_bancos || []);
-        if (Array.isArray(d.bancos_contas)) setBancosContas(d.bancos_contas);
-        if (Array.isArray(d.amortizacoes_historico)) setAmortizacoesHistorico(d.amortizacoes_historico);
-        if (Array.isArray(d.notificacoes_log)) setNotificacoesLog(d.notificacoes_log);
-        if (d.push_status && typeof d.push_status === 'object') setPushStatus(d.push_status);
-        if (Array.isArray(d.regras_lugares)) {
-          const limpas = d.regras_lugares.filter(r => !['default_opea', 'default_nelson', 'regra_opea', 'regra_nelson'].includes(r?.id));
-          setRegrasLugares(limpas);
-          try { localStorage.setItem('appfinance_regras_lugares', JSON.stringify(limpas)); } catch (_) {}
-        }
-        if (Array.isArray(d.dividas_futuras)) {
-          setDividasFuturas(d.dividas_futuras);
-          try { localStorage.setItem('appfinance_dividas_futuras', JSON.stringify(d.dividas_futuras)); } catch (_) {}
-        }
-      } else {
-        const call = async (aba) => {
-          const res = await fetch('/api/proxy', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'listar', aba })
-          });
-          return await res.json();
-        };
-
-        const [varData, fixData, cartData, devData, bancosData, salarioData, ordensData] = await Promise.all([
-          call('DB_Investimentos_Variaveis'), call('DB_Investimentos_Fixos'), call('bdLancamentos'),
-          call('bdDevedores'), call('meus_bancos'), call('bdRendas'), call('DB_Historico_Ordens')
-        ]);
-
-        if (varData?.success) setAtivosVariaveis(varData.data || []);
-        if (fixData?.success) setAtivosFixos(fixData.data || []);
-        if (cartData?.success) setGastosCartao(cartData.data || []);
-        if (devData?.success) setDevedores(devData.data || []);
-        if (salarioData?.success) setSalarios(salarioData.data || []);
-        if (ordensData?.success) setHistoricoOrdens(ordensData.data || []);
-        if (bancosData?.success) processarBancos(bancosData.data || []);
+        aplicarSnapshotDados(resUnificada.data, resUnificada.db_engine || 'supabase');
+        try {
+          localStorage.setItem('appfinance_cache_v3', JSON.stringify({
+            ts: Date.now(),
+            db_engine: resUnificada.db_engine || 'supabase',
+            data: resUnificada.data
+          }));
+        } catch (_) {}
       }
 
       setSyncStatus('synced');
+      return true;
     } catch (error) {
       setSyncStatus('error');
+      return false;
     } finally {
       setIsGlobalLoading(false);
     }
+  };
+
+  const handleRefreshManual = async () => {
+    if (syncStatus === 'syncing') return;
+    const ok = await fetchDados(false, true);
+    if (ok) showToast('Dados e cotações atualizados!');
+    else showToast('Não foi possível atualizar agora.', 'error');
   };
 
   useEffect(() => { 
@@ -595,11 +638,52 @@ export default function Dashboard() {
   const applyOptimisticUpdate = (aba, linha, payload, action) => {
     if (aba === 'meus_bancos') {
       if (action === 'adicionar') {
-        const novos = [...bancosRows, { linha: Date.now(), dados: payload }];
+        const tempId = Date.now();
+        const novos = [...bancosRows, { linha: tempId, dados: payload }];
         processarBancos(novos);
+        setBancosContas(prev => [...prev, {
+          id: tempId,
+          nome: payload[0],
+          dia_fechamento: Number(payload[1]) || 25,
+          dia_vencimento: Number(payload[2]) || 10,
+          saldo_atual: Number(payload[3]) || 0,
+          limite_cartao: Number(payload[5]) || 0,
+          cor: payload[6] || '#10b981'
+        }]);
       } else if (action === 'excluir') {
         const novos = bancosRows.filter(i => i.linha !== linha);
         processarBancos(novos);
+        setBancosContas(prev => prev.filter(b => b.id !== linha));
+      }
+      return;
+    }
+    if (aba === 'DB_Investimentos_Variaveis') {
+      if (action === 'excluir') {
+        setAtivosVariaveis(prev => prev.filter(i => i.linha !== linha));
+      } else if (action === 'atualizar' && Array.isArray(payload)) {
+        const qtd = parseCurrency(payload[2]);
+        const pm = parseCurrency(payload[3]);
+        const custo = parseCurrency(payload[4]) || Number((qtd * pm).toFixed(2));
+        const cot = parseCurrency(payload[5]) || pm;
+        const valMerc = Number((qtd * cot).toFixed(2));
+        const lucro = Number((valMerc - custo).toFixed(2));
+        setAtivosVariaveis(prev => prev.map(i => i.linha === linha ? {
+          ...i,
+          dados: [
+            String(payload[0] || '').toUpperCase(),
+            String(payload[1] || 'Ação'),
+            String(qtd),
+            String(pm),
+            String(custo),
+            String(cot),
+            String(valMerc),
+            String(lucro),
+            custo > 0 ? `${((lucro / custo) * 100).toFixed(2)}%` : '0%',
+            '', '',
+            String(payload[6] || 0),
+            String(payload[7] || '')
+          ]
+        } : i));
       }
       return;
     }
@@ -636,33 +720,37 @@ export default function Dashboard() {
     }
   };
 
-  const handleGravarDados = async (payload, aba, linha = null, silent = false) => {
+  const handleGravarDados = async (payload, aba, linha = null, silent = false, extraBody = {}) => {
     setIsModalOpen(false);
     setEditItem(null);
+    setEditAtivoVar(null);
+    setEditOrdemItem(null);
     setDevedorPreSelecionado('');
     setCustomDialog(null);
     const action = linha ? 'atualizar' : 'adicionar';
     applyOptimisticUpdate(aba, linha, payload, action);
     
-    if (!silent) setSyncStatus('syncing');
+    if (!silent) {
+      setSyncStatus('syncing');
+      showToast(linha ? "Alteração salva!" : "Lançamento registrado!");
+    }
     try {
       const res = await fetch('/api/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, aba, linha, payload })
+        body: JSON.stringify({ action, aba, linha, payload, ...extraBody })
       });
       const json = await res.json();
       if (json.success) {
         if (!silent) {
           setSyncStatus('synced');
           fetchDados(true);
-          showToast("Operação registrada com sucesso.");
         }
-      } else throw new Error(json.message);
+      } else throw new Error(json.message || json.error);
     } catch (error) {
       if (!silent) {
         setSyncStatus('error');
-        showToast("Falha na sincronização.", "error");
+        showToast("Falha ao sincronizar com o servidor.", "error");
         fetchDados(true);
       }
     }
@@ -843,37 +931,39 @@ export default function Dashboard() {
     setIsModalOpen(true);
   };
 
-  // Separação dos lançamentos do mês entre Contas Fixas/Imóvel/Pix e Cartões de Crédito
-  const lancamentosDoMes = gastosCartao.filter(g => {
-    const dFatura = parseDataBR(g.dados[5]);
-    return dFatura && dFatura.getMonth() === mesAtual && dFatura.getFullYear() === anoAtual;
-  });
+  // Separação dos lançamentos do mês entre Contas Fixas/Imóvel/Pix e Cartões de Crédito (Memoizado p/ resposta instantânea)
+  const { lancamentosDoMes, contasFixasDoMes, cartoesCreditoDoMes } = useMemo(() => {
+    const doMes = gastosCartao.filter(g => {
+      const dFatura = parseDataBR(g.dados[5]);
+      return dFatura && dFatura.getMonth() === mesAtual && dFatura.getFullYear() === anoAtual;
+    });
+    return {
+      lancamentosDoMes: doMes,
+      contasFixasDoMes: doMes.filter(g => isContaOuImovel(g)),
+      cartoesCreditoDoMes: doMes.filter(g => !isContaOuImovel(g))
+    };
+  }, [gastosCartao, mesAtual, anoAtual]);
 
-  const contasFixasDoMes = lancamentosDoMes.filter(g => isContaOuImovel(g));
-  const cartoesCreditoDoMes = lancamentosDoMes.filter(g => !isContaOuImovel(g));
+  // Cálculos Globais de Patrimônio e Caixa (Memoizados p/ zero travamentos)
+  const { totalInvestido, totalRecebiveisRua } = useMemo(() => {
+    const acoesL = ativosVariaveis.filter(a => safeString(a.dados[1]).toUpperCase().includes('AÇÃO') || safeString(a.dados[1]).toUpperCase().includes('ACAO'));
+    const fiisL = ativosVariaveis.filter(a => safeString(a.dados[1]).toUpperCase().includes('FII'));
+    const criptoL = consolidarCriptos(historicoOrdens, cryptoLivePrices);
+    const cVal = (lista) => lista.reduce((acc, i) => acc + parseCurrency(i.dados[6]), 0);
+    const totFix = ativosFixos.reduce((acc, i) => {
+      const vA = parseCurrency(i.dados[8]);
+      const rf = calcFixa(vA, parseCurrency(i.dados[9]), parseDataBR(i.dados[5]), i.dados[10] || 'CDB', cdiMensal);
+      return acc + rf.liquido;
+    }, 0);
+    const totInv = cVal(acoesL) + cVal(fiisL) + cVal(criptoL) + totFix;
+    const totRec = devedores.reduce((acc, d) => {
+      if (safeString(d.dados[9]) === 'Concluído') return acc;
+      return acc + parseCurrency(d.dados[7]);
+    }, 0);
+    return { totalInvestido: totInv, totalRecebiveisRua: totRec };
+  }, [ativosVariaveis, ativosFixos, historicoOrdens, cryptoLivePrices, cdiMensal, devedores]);
 
-  // Cálculos Globais de Patrimônio e Caixa
-  const acoes = ativosVariaveis.filter(a => safeString(a.dados[1]).toUpperCase().includes('AÇÃO') || safeString(a.dados[1]).toUpperCase().includes('ACAO'));
-  const fiis = ativosVariaveis.filter(a => safeString(a.dados[1]).toUpperCase().includes('FII'));
-  const criptoArr = consolidarCriptos(historicoOrdens, cryptoLivePrices);
-  const cValorMercado = (lista) => lista.reduce((acc, i) => acc + parseCurrency(i.dados[6]), 0);
-  
-  let rendimentoFixaAcumulado = 0;
-  const totalFixa = ativosFixos.reduce((acc, i) => {
-    const vA = parseCurrency(i.dados[8]);
-    const rf = calcFixa(vA, parseCurrency(i.dados[9]), parseDataBR(i.dados[5]), i.dados[10] || 'CDB', cdiMensal);
-    rendimentoFixaAcumulado += (rf.liquido - vA);
-    return acc + rf.liquido;
-  }, 0);
-
-  const totalInvestido = cValorMercado(acoes) + cValorMercado(fiis) + cValorMercado(criptoArr) + totalFixa;
-
-  const totalRecebiveisRua = devedores.reduce((acc, d) => {
-    if (safeString(d.dados[9]) === 'Concluído') return acc;
-    return acc + parseCurrency(d.dados[7]);
-  }, 0);
-
-  const calcCaixaLivre = () => {
+  const dadosCaixa = useMemo(() => {
     let renda = 0;
     let saidaCartoes = 0;
     let saidaContas = 0;
@@ -936,11 +1026,13 @@ export default function Dashboard() {
       lucroCobranca: Number(lucroCobranca.toFixed(2)),
       proventosMes: Number(proventosMes.toFixed(2))
     };
-  };
+  }, [salarios, cartoesCreditoDoMes, contasFixasDoMes, devedores, historicoOrdens, mesAtual, anoAtual]);
 
-  const dadosCaixa = calcCaixaLivre();
   const patrimonioGlobal = totalInvestido + totalRecebiveisRua + Math.max(0, dadosCaixa.livre);
-  const nomesClientesExistentes = Array.from(new Set(devedores.map(d => safeString(d.dados[6])).filter(Boolean)));
+  const nomesClientesExistentes = useMemo(
+    () => Array.from(new Set(devedores.map(d => safeString(d.dados[6])).filter(Boolean))),
+    [devedores]
+  );
 
   // Projeção dos próximos 4 meses (Compromissos já lançados vs. Recebíveis agendados)
   const projecaoFutura = useMemo(() => {
@@ -1076,14 +1168,23 @@ export default function Dashboard() {
     };
   }, [salarios, gastosCartao, devedores, historicoOrdens, mesAtual, anoAtual]);
 
-  // Tela de Carregamento Institucional
-  if (isGlobalLoading) {
+  // Tela de Abertura (Splash Screen Private Banking)
+  if (isGlobalLoading || showSplash) {
     return (
-      <div className="min-h-screen bg-[#090a0f] text-zinc-100 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mb-4">
-          <Loader2 className="animate-spin" size={24} />
+      <div className="min-h-screen bg-[#06070a] text-zinc-100 flex flex-col items-center justify-center relative overflow-hidden select-none">
+        <div className="w-64 h-64 rounded-full bg-emerald-500/15 blur-3xl absolute animate-splash-glow pointer-events-none" />
+        <div className="relative flex flex-col items-center animate-splash-logo">
+          <div className="w-24 h-24 rounded-[26px] overflow-hidden border border-emerald-400/30 shadow-[0_20px_50px_-12px_rgba(16,185,129,0.45)] mb-5 bg-[#06090a]">
+            <img src="/icon-192.png" alt="AppFinance" className="w-full h-full object-cover" />
+          </div>
+          <h1 className="text-lg font-bold tracking-tight text-white">AppFinance</h1>
+          <span className="text-[10px] font-semibold uppercase tracking-[0.26em] text-emerald-400/90 mt-1">
+            Private Banking
+          </span>
+          <div className="w-36 h-[3px] bg-zinc-900 rounded-full overflow-hidden mt-7 border border-white/5">
+            <div className="w-1/2 h-full bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-shimmer-bar" />
+          </div>
         </div>
-        <p className="text-xs font-medium text-zinc-400 tracking-wide">Autenticando ambiente bancário...</p>
       </div>
     );
   }
@@ -1091,10 +1192,10 @@ export default function Dashboard() {
   // Tela de Bloqueio por PIN Bancário (4 dígitos)
   if (isLocked && savedPin) {
     return (
-      <div className="min-h-screen bg-[#090a0f] text-zinc-100 flex flex-col items-center justify-center p-6">
-        <div className="w-full max-w-xs bg-[#121318] border border-[#1f2128] rounded-2xl p-6 text-center shadow-2xl">
-          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto mb-4">
-            <Lock size={22} />
+      <div className="min-h-screen bg-[#06070a] text-zinc-100 flex flex-col items-center justify-center p-6">
+        <div className="w-full max-w-xs card-private rounded-3xl p-6 text-center shadow-2xl animate-modal-in">
+          <div className="w-14 h-14 rounded-2xl overflow-hidden border border-emerald-400/30 mx-auto mb-4 shadow-lg">
+            <img src="/icon-192.png" alt="AppFinance" className="w-full h-full object-cover" />
           </div>
           <h2 className="text-base font-semibold text-zinc-100">Acesso Protegido</h2>
           <p className="text-xs text-zinc-400 mt-1 mb-6">Digite seu PIN bancário de 4 dígitos</p>
@@ -1158,33 +1259,19 @@ export default function Dashboard() {
 
   const qtdUrgentes = listaNotificacoes.filter(n => n.urgencia === 'atrasado' || n.urgencia === 'hoje').length;
 
-  const handleDispararTelegram = async () => {
-    showToast("Enviando resumo para o Telegram...");
-    try {
-      const res = await fetch('/api/proxy', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'notificar_telegram' })
-      });
-      const json = await res.json();
-      if (json.success) showToast("Resumo enviado para o seu Telegram!");
-      else showToast("Atualize o API.gs e notificar.gs na planilha para usar este botão.", "error");
-    } catch (_) {
-      showToast("Erro ao acionar Telegram.", "error");
-    }
-  };
-
   const handleExportBackup = () => {
     const backup = {
       exportadoEm: new Date().toISOString(),
       configuracoes: appSettings,
-      bancos: bancosRows,
+      bancos: bancosContas,
       rendas: salarios,
       lancamentos: gastosCartao,
       devedores,
       rendaFixa: ativosFixos,
       rendaVariavel: ativosVariaveis,
-      historicoOrdens
+      historicoOrdens,
+      dividasFuturas,
+      regrasLugares
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1205,13 +1292,18 @@ export default function Dashboard() {
       });
       const json = await res.json();
       if (json.success) {
-        showToast(json.resumo || "Lançamento automático registrado!");
+        showToast(json.resumo || "Lançamento registrado!");
+        exibirBannerPush({
+          title: 'AppFinance • Novo Lançamento',
+          body: json.resumo || textoLivre,
+          url: '/?tab=contas'
+        });
         fetchDados(true);
       } else {
-        showToast(json.message || "Atualize o API.gs v6.0 na planilha para usar o parser automático.", "error");
+        showToast(json.message || json.error || "Não foi possível interpretar o texto informado.", "error");
       }
     } catch (_) {
-      showToast("Falha ao processar notificação automática.", "error");
+      showToast("Falha ao processar texto bancário.", "error");
     }
   };
 
@@ -1299,7 +1391,11 @@ export default function Dashboard() {
   };
 
   const handleTestarWebPush = async () => {
-    showToast('Enviando notificação Push de teste...');
+    exibirBannerPush({
+      title: 'AppFinance Banking',
+      body: 'Notificação heads-up ativa! Seus vencimentos e movimentações aparecem assim no topo da tela.',
+      url: '/?tab=dashboard'
+    });
     try {
       const res = await fetch('/api/proxy', {
         method: 'POST',
@@ -1311,7 +1407,7 @@ export default function Dashboard() {
         showToast(`Push entregue para ${json.sent} aparelho(s)!`);
         fetchDados(true);
       } else {
-        showToast('Nenhum aparelho inscrito ainda. Clique em "Ativar Notificações Push" primeiro.', 'error');
+        showToast('Ative as notificações neste aparelho para receber também com o app fechado.', 'error');
       }
     } catch (_) {
       showToast('Falha ao enviar Push de teste.', 'error');
@@ -1328,6 +1424,13 @@ export default function Dashboard() {
       });
       const json = await res.json();
       if (json.success) {
+        if (json.alertas?.length > 0) {
+          exibirBannerPush({
+            title: `AppFinance • ${json.alertas.length} Alerta(s)`,
+            body: json.alertas.slice(0, 2).join(' • '),
+            url: '/?tab=contas'
+          });
+        }
         showToast(json.sent > 0 ? `Alerta enviado (${json.alertas?.length || 1} pendências)!` : (json.message || 'Sem vencimentos hoje!'));
         fetchDados(true);
       } else {
@@ -1339,6 +1442,18 @@ export default function Dashboard() {
   };
 
   const handleAtualizarBancoConta = async (bancoObj) => {
+    // Atualização otimista instantânea (0ms)
+    setBancosContas(prev => {
+      const existe = prev.some(b => (bancoObj.id && b.id === bancoObj.id) || b.nome.toLowerCase() === String(bancoObj.nome || '').toLowerCase());
+      if (existe) {
+        return prev.map(b => ((bancoObj.id && b.id === bancoObj.id) || b.nome.toLowerCase() === String(bancoObj.nome || '').toLowerCase()) ? { ...b, ...bancoObj } : b);
+      }
+      return [...prev, { id: Date.now(), cor: '#10b981', incluir_no_saldo_total: true, ...bancoObj }];
+    });
+    if (bancoObj.nome && !meusBancos.includes(bancoObj.nome)) {
+      setMeusBancos(prev => [...prev, bancoObj.nome]);
+    }
+    showToast(`Conta ${bancoObj.nome} atualizada!`);
     setSyncStatus('syncing');
     try {
       const res = await fetch('/api/proxy', {
@@ -1348,20 +1463,22 @@ export default function Dashboard() {
       });
       const json = await res.json();
       if (json.success) {
-        showToast(`Saldo de ${bancoObj.nome} atualizado!`);
         setSyncStatus('synced');
         fetchDados(true);
       } else {
-        throw new Error(json.error || 'Falha ao salvar saldo');
+        throw new Error(json.error || 'Falha ao salvar conta');
       }
     } catch (_) {
       setSyncStatus('error');
-      showToast('Erro ao atualizar saldo da conta.', 'error');
+      showToast('Erro ao sincronizar conta no servidor.', 'error');
+      fetchDados(true);
     }
   };
 
   const handleConfirmarAmortizacao = async (amortizacaoPayload) => {
+    setAmortizarContrato(null);
     setSyncStatus('syncing');
+    showToast(`Adiantamento registrado! Economia de R$ ${Number(amortizacaoPayload.jurosEconomizados || 0).toFixed(2)}`);
     try {
       const res = await fetch('/api/proxy', {
         method: 'POST',
@@ -1370,9 +1487,7 @@ export default function Dashboard() {
       });
       const json = await res.json();
       if (json.success) {
-        setAmortizarContrato(null);
         setSyncStatus('synced');
-        showToast(json.resumo || 'Adiantamento registrado com economia de juros!');
         fetchDados(true);
       } else {
         throw new Error(json.error || 'Erro ao registrar amortização');
@@ -1380,6 +1495,29 @@ export default function Dashboard() {
     } catch (err) {
       setSyncStatus('error');
       showToast(err?.message || 'Erro ao registrar adiantamento.', 'error');
+      fetchDados(true);
+    }
+  };
+
+  const handleExcluirAmortizacao = async (idAmort) => {
+    setAmortizacoesHistorico(prev => prev.filter(h => h.id !== idAmort));
+    showToast('Registro de amortização removido.');
+    setSyncStatus('syncing');
+    try {
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'excluir_amortizacao', id: idAmort })
+      });
+      const json = await res.json();
+      if (json.success) {
+        setSyncStatus('synced');
+        fetchDados(true);
+      } else throw new Error();
+    } catch (_) {
+      setSyncStatus('error');
+      showToast('Erro ao remover amortização.', 'error');
+      fetchDados(true);
     }
   };
 
@@ -1424,11 +1562,45 @@ export default function Dashboard() {
   };
 
   return (
-    <main className={`min-h-screen bg-[#090a0f] text-zinc-100 pb-24 font-sans relative ${theme === 'light' ? 'theme-light' : ''}`}>
+    <main className={`min-h-screen bg-[#06070a] text-zinc-100 pb-24 font-sans relative ${theme === 'light' ? 'theme-light' : ''}`}>
+      {/* Banner Flutuante Heads-Up (Estilo WhatsApp — aparece por alguns segundos no topo e fica na Central) */}
+      {pushBanner && (
+        <div
+          onClick={() => {
+            const url = pushBanner.url || '';
+            setPushBanner(null);
+            if (url.includes('tab=contas')) setActiveTab('contas');
+            else if (url.includes('tab=cartoes')) setActiveTab('cartoes');
+            else if (url.includes('tab=patrimonio')) setActiveTab('patrimonio');
+            else if (url.includes('tab=devedores')) setActiveTab('devedores');
+            else setIsNotifOpen(true);
+          }}
+          className="fixed top-3 left-1/2 z-[350] w-[94%] max-w-md cursor-pointer animate-push-banner"
+        >
+          <div className="bg-[#11141c]/95 backdrop-blur-xl border border-emerald-500/35 rounded-2xl p-3.5 shadow-[0_18px_45px_-10px_rgba(0,0,0,0.85)] flex items-start gap-3">
+            <img src="/icon-192.png" alt="AF" className="w-10 h-10 rounded-xl shrink-0 border border-emerald-400/25 shadow-md" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-white truncate">{pushBanner.title}</span>
+                <span className="text-[10px] text-emerald-400 font-medium shrink-0">agora</span>
+              </div>
+              <p className="text-[11px] text-zinc-300 mt-0.5 line-clamp-2 leading-snug">{pushBanner.body}</p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setPushBanner(null); }}
+              className="text-zinc-500 hover:text-white p-1 -mr-1 -mt-1"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Toast Notification Bancário */}
-      {notification && (
-        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-[200] px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 border w-[92%] max-w-sm backdrop-blur-md ${notification.type === 'success' ? 'bg-zinc-900/95 border-emerald-500/40 text-emerald-400' : 'bg-zinc-900/95 border-rose-500/40 text-rose-400'}`}>
-          {notification.type === 'success' ? <CheckCircle size={18}/> : <AlertCircle size={18}/>}
+      {notification && !pushBanner && (
+        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-[340] px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2.5 border w-[92%] max-w-sm backdrop-blur-xl animate-push-banner ${notification.type === 'success' ? 'bg-[#11141c]/95 border-emerald-500/40 text-emerald-400' : 'bg-[#11141c]/95 border-rose-500/40 text-rose-400'}`}>
+          {notification.type === 'success' ? <CheckCircle size={17}/> : <AlertCircle size={17}/>}
           <span className="font-medium text-xs text-zinc-100">{notification.message}</span>
         </div>
       )}
@@ -1479,7 +1651,12 @@ export default function Dashboard() {
               localStorage.setItem('appfinance_meta', String(normalizado.metaPatrimonio));
             } catch (_) {}
             setIsSettingsOpen(false);
-            showToast("Configurações salvas com sucesso.");
+            showToast("Configurações salvas na nuvem!");
+            fetch('/api/proxy', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ action: 'salvar_app_settings', settings: normalizado })
+            }).catch(() => {});
           }}
           savedPin={savedPin}
           onSavePin={(novoPin) => {
@@ -1512,7 +1689,6 @@ export default function Dashboard() {
             await handleGravarLote(lotes, 'bdLancamentos', `${lotes.length} compras importadas com sucesso!`);
           }}
           onProcessarNotificacaoAuto={handleProcessarNotificacaoAuto}
-          onDispararTelegram={handleDispararTelegram}
           onExportBackup={handleExportBackup}
           regrasLugares={regrasLugares}
           dividasFuturas={dividasFuturas}
@@ -1715,22 +1891,44 @@ export default function Dashboard() {
         />
       )}
 
-      {/* TOP BAR BANCÁRIA */}
-      <header className="sticky top-0 z-40 bg-[#090a0f]/90 backdrop-blur-xl border-b border-[#181a22] px-4 py-3">
+      {/* Modal: Editar Ativo de Renda Variável (Ações / FIIs) */}
+      {editAtivoVar && (
+        <EditarAtivoVariavelModal
+          item={editAtivoVar}
+          onClose={() => setEditAtivoVar(null)}
+          onSave={async (payload) => {
+            await handleGravarDados(payload, 'DB_Investimentos_Variaveis', editAtivoVar.linha);
+          }}
+        />
+      )}
+
+      {/* Modal: Editar Ordem do Histórico (Compra / Venda / Provento / Resgate) */}
+      {editOrdemItem && (
+        <EditarOrdemModal
+          item={editOrdemItem}
+          onClose={() => setEditOrdemItem(null)}
+          onSave={async (payload) => {
+            await handleGravarDados(payload, 'DB_Historico_Ordens', editOrdemItem.linha);
+          }}
+        />
+      )}
+
+      {/* TOP BAR BANCÁRIA PREMIUM */}
+      <header className="sticky top-0 z-40 bg-[#06070a]/90 backdrop-blur-xl border-b border-white/[0.06] px-4 py-3">
         <div className="max-w-2xl mx-auto flex justify-between items-center">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-semibold text-xs">
-              AF
+            <div className="w-9 h-9 rounded-xl overflow-hidden border border-emerald-400/30 shadow-[0_6px_18px_-4px_rgba(16,185,129,0.4)] shrink-0">
+              <img src="/icon-192.png" alt="AF" className="w-full h-full object-cover" />
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-zinc-100 tracking-tight">AppFinance</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 font-medium">{appSettings.titular || 'Private'}</span>
+                <span className="text-xs font-bold text-zinc-100 tracking-tight">AppFinance</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-semibold">{appSettings.titular || 'Private'}</span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 mt-0.5">
                 <span className={`w-1.5 h-1.5 rounded-full ${syncStatus === 'syncing' ? 'bg-amber-400 animate-ping' : (syncStatus === 'error' ? 'bg-rose-500' : 'bg-emerald-500')}`} />
-                <span className="text-[10px] text-zinc-500">
-                  {syncStatus === 'syncing' ? 'Sincronizando...' : (dbEngine === 'supabase' ? 'Supabase • Sincronizado' : 'Conta sincronizada')}
+                <span className="text-[10px] text-zinc-400">
+                  {syncStatus === 'syncing' ? 'Atualizando...' : 'Nuvem sincronizada'}
                 </span>
               </div>
             </div>
@@ -1740,12 +1938,12 @@ export default function Dashboard() {
             {/* Sino de Notificações */}
             <button
               onClick={() => setIsNotifOpen(true)}
-              className="relative p-2 rounded-xl bg-[#121318] border border-[#1f2128] text-zinc-300 hover:text-white active:scale-95 transition-all"
+              className="relative p-2 rounded-xl bg-[#11131a] border border-white/[0.07] text-zinc-300 hover:text-white hover:border-emerald-500/30"
               title="Notificações e Vencimentos"
             >
               <Bell size={17} />
               {listaNotificacoes.length > 0 && (
-                <span className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold flex items-center justify-center text-white ${qtdUrgentes > 0 ? 'bg-rose-500' : 'bg-amber-500'}`}>
+                <span className={`absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold flex items-center justify-center text-white shadow ${qtdUrgentes > 0 ? 'bg-rose-500' : 'bg-amber-500'}`}>
                   {listaNotificacoes.length}
                 </span>
               )}
@@ -1754,7 +1952,7 @@ export default function Dashboard() {
             {/* Alternar Tema Claro / Escuro */}
             <button
               onClick={toggleTheme}
-              className="p-2 rounded-xl bg-[#121318] border border-[#1f2128] text-zinc-300 hover:text-white active:scale-95 transition-all"
+              className="p-2 rounded-xl bg-[#11131a] border border-white/[0.07] text-zinc-300 hover:text-white hover:border-emerald-500/30"
               title={theme === 'dark' ? "Mudar para Tema Claro" : "Mudar para Tema Escuro"}
             >
               {theme === 'dark' ? <Sun size={17}/> : <Moon size={17}/>}
@@ -1763,7 +1961,7 @@ export default function Dashboard() {
             {/* Modo Privacidade */}
             <button
               onClick={() => setHideValues(!hideValues)}
-              className="p-2 rounded-xl bg-[#121318] border border-[#1f2128] text-zinc-300 hover:text-white active:scale-95 transition-all"
+              className="p-2 rounded-xl bg-[#11131a] border border-white/[0.07] text-zinc-300 hover:text-white hover:border-emerald-500/30"
               title={hideValues ? "Mostrar saldos" : "Ocultar saldos"}
             >
               {hideValues ? <EyeOff size={17}/> : <Eye size={17}/>}
@@ -1771,18 +1969,19 @@ export default function Dashboard() {
 
             {/* Configurações e Automação */}
             <button
-              onClick={() => setIsSettingsOpen(true)}
-              className="p-2 rounded-xl bg-[#121318] border border-[#1f2128] text-zinc-300 hover:text-white active:scale-95 transition-all"
-              title="Configurações e Automação"
+              onClick={() => { setSettingsTabInicial('geral'); setIsSettingsOpen(true); }}
+              className="p-2 rounded-xl bg-[#11131a] border border-white/[0.07] text-zinc-300 hover:text-white hover:border-emerald-500/30"
+              title="Configurações"
             >
               <Settings size={17} />
             </button>
 
-            {/* Sincronizar */}
+            {/* Atualizar Dados & Cotações */}
             <button
-              onClick={() => fetchDados(true)}
-              className="p-2 rounded-xl bg-[#121318] border border-[#1f2128] text-zinc-300 hover:text-white active:scale-95 transition-all"
-              title="Atualizar dados"
+              onClick={handleRefreshManual}
+              disabled={syncStatus === 'syncing'}
+              className={`p-2 rounded-xl bg-[#11131a] border text-zinc-300 hover:text-white ${syncStatus === 'syncing' ? 'border-emerald-500/50 text-emerald-400' : 'border-white/[0.07] hover:border-emerald-500/30'}`}
+              title="Atualizar dados e cotações"
             >
               <RefreshCw size={17} className={syncStatus === 'syncing' ? 'animate-spin text-emerald-400' : ''} />
             </button>
@@ -1790,7 +1989,7 @@ export default function Dashboard() {
         </div>
 
         {/* Seletor de Competência (Mês / Ano) */}
-        <div className="max-w-2xl mx-auto mt-2.5 flex items-center justify-between bg-[#121318] border border-[#1f2128] rounded-xl px-2 py-1">
+        <div className="max-w-2xl mx-auto mt-2.5 flex items-center justify-between bg-[#11131a] border border-white/[0.06] rounded-xl px-2 py-1">
           <button
             onClick={() => { setMesAtual(p => p === 0 ? 11 : p - 1); if (mesAtual === 0) setAnoAtual(a => a - 1); }}
             className="p-1.5 text-zinc-400 hover:text-white rounded-lg"
@@ -1799,7 +1998,7 @@ export default function Dashboard() {
           </button>
           <div className="flex items-center gap-2">
             <Calendar size={13} className="text-emerald-400" />
-            <span className="text-xs font-semibold text-zinc-200">{meses[mesAtual]} de {anoAtual}</span>
+            <span className="text-xs font-semibold text-zinc-100">{meses[mesAtual]} de {anoAtual}</span>
           </div>
           <button
             onClick={() => { setMesAtual(p => p === 11 ? 0 : p + 1); if (mesAtual === 11) setAnoAtual(a => a + 1); }}
@@ -1811,7 +2010,7 @@ export default function Dashboard() {
       </header>
 
       {/* CONTEÚDO PRINCIPAL */}
-      <div className="p-4 max-w-2xl mx-auto space-y-5">
+      <div key={`${activeTab}-${carteiraDetalhe || ''}-${clienteAtivo || ''}`} className="p-4 max-w-2xl mx-auto space-y-5 animate-view-in">
         {activeTab === 'dashboard' && (
           <ResumoView
             dadosCaixa={dadosCaixa}
@@ -1870,6 +2069,7 @@ export default function Dashboard() {
             onAbrirAmortizacao={(contrato, parcelasPendentes) => {
               setAmortizarContrato({ contrato, parcelasPendentes });
             }}
+            onExcluirAmortizacao={handleExcluirAmortizacao}
             onNovaDividaFutura={(presetImovel = false) => {
               setDividaModalItem(
                 presetImovel
@@ -1926,6 +2126,8 @@ export default function Dashboard() {
             hideValues={hideValues}
             onVoltar={() => setCarteiraDetalhe(null)}
             onDelete={(l, a) => setCustomDialog({ type: 'delete', aba: a, linha: l, message: 'A operação será removida da carteira.' })}
+            onEditVariavel={(item) => setEditAtivoVar(item)}
+            onEditOrdem={(item) => setEditOrdemItem(item)}
             onEdit={(i, action, extra) => {
               if (action === 'resgate') {
                 setEditItem(i);
@@ -1996,19 +2198,19 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* BARRA DE NAVEGAÇÃO INFERIOR (ESTILO BANKING) */}
-      <nav className="fixed bottom-0 w-full bg-[#0c0d12]/95 backdrop-blur-xl border-t border-[#1c1e26] flex justify-around items-center py-2 px-1 z-50">
+      {/* BARRA DE NAVEGAÇÃO INFERIOR (ESTILO PRIVATE BANKING) */}
+      <nav className="fixed bottom-0 w-full bg-[#090b10]/95 backdrop-blur-2xl border-t border-white/[0.06] flex justify-around items-center py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] px-1 z-50">
         <NavButton active={activeTab === 'dashboard'} onClick={() => { setActiveTab('dashboard'); setCarteiraDetalhe(null); setClienteAtivo(null); }} icon={<LayoutDashboard size={20} />} label="Início" />
-        <NavButton active={activeTab === 'contas'} onClick={() => { setActiveTab('contas'); setCarteiraDetalhe(null); setClienteAtivo(null); }} icon={<Building2 size={20} />} label="Contas Fixas" />
+        <NavButton active={activeTab === 'contas'} onClick={() => { setActiveTab('contas'); setCarteiraDetalhe(null); setClienteAtivo(null); }} icon={<Building2 size={20} />} label="Contas" />
         <NavButton active={activeTab === 'cartoes'} onClick={() => { setActiveTab('cartoes'); setCarteiraDetalhe(null); setClienteAtivo(null); }} icon={<CreditCard size={20} />} label="Cartões" />
         <NavButton active={activeTab === 'patrimonio'} onClick={() => { setActiveTab('patrimonio'); setCarteiraDetalhe(null); setClienteAtivo(null); }} icon={<TrendingUp size={20} />} label="Investir" />
         <NavButton active={activeTab === 'devedores'} onClick={() => { setActiveTab('devedores'); setCarteiraDetalhe(null); setClienteAtivo(null); }} icon={<Users size={20} />} label="Cobranças" />
       </nav>
 
-      {/* Botão Flutuante Discreto de Transação Rápida */}
+      {/* Botão Flutuante Premium de Transação Rápida */}
       <button
         onClick={() => { setEditItem(null); setDevedorPreSelecionado(''); setModalType('escolha'); setIsModalOpen(true); }}
-        className="fixed bottom-20 right-4 z-40 bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 font-semibold text-xs active:scale-95 transition-all border border-emerald-400/20"
+        className="fixed bottom-20 right-4 z-40 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white px-4 py-3 rounded-2xl shadow-[0_12px_30px_-6px_rgba(16,185,129,0.55)] flex items-center gap-2 font-semibold text-xs border border-emerald-300/25"
       >
         <Plus size={16} /> Transação
       </button>
@@ -2030,6 +2232,7 @@ export default function Dashboard() {
           cdiMensal={cdiMensal}
           setCustomDialog={setCustomDialog}
           regrasLugares={regrasLugares}
+          dividasFuturas={dividasFuturas}
           onAbrirComprovante={() => {
             setIsModalOpen(false);
             setIsComprovanteOpen(true);
@@ -2103,7 +2306,7 @@ function ResumoView({
       )}
 
       {/* Card Principal: Conta & Fluxo de Caixa do Mês */}
-      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-5 shadow-lg">
+      <div className="card-hero-private rounded-2xl p-5">
         <div className="flex justify-between items-center mb-1">
           <span className="text-xs font-medium text-zinc-400">Saldo livre do mês</span>
           <span className="text-[11px] font-medium text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md">Conta Principal</span>
@@ -2246,7 +2449,7 @@ function ResumoView({
       )}
 
       {/* Card Patrimônio Global Consolidado + Meta Financeira */}
-      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-5">
+      <div className="card-private rounded-2xl p-5">
         <div className="flex justify-between items-start mb-1">
           <div>
             <span className="text-xs font-medium text-zinc-400">Patrimônio Global Consolidado</span>
@@ -2436,6 +2639,7 @@ function ContasFixasView({
   dividasFuturas = [],
   regrasLugares = [],
   onAbrirAmortizacao,
+  onExcluirAmortizacao,
   onNovaDividaFutura,
   onEditarDividaFutura,
   onExcluirDividaFutura,
@@ -2867,16 +3071,28 @@ function ContasFixasView({
                       Histórico de Adiantamentos & Amortizações
                     </span>
                     {c.histAmort.map((h) => (
-                      <div key={h.id} className="flex justify-between items-center text-[11px] border-t border-[#1f2128] pt-2 first:border-t-0 first:pt-0">
-                        <div>
+                      <div key={h.id} className="flex justify-between items-center gap-2 text-[11px] border-t border-[#1f2128] pt-2 first:border-t-0 first:pt-0">
+                        <div className="min-w-0">
                           <p className="text-zinc-200 font-medium">{h.observacao || 'Amortização extraordinária'}</p>
                           <p className="text-[10px] text-zinc-500">
                             {formatDateToBR(parseDataBR(h.data_amortizacao))} • Pago: R$ {formatMoney(h.valor_pago, hideValues)}
                           </p>
                         </div>
-                        <span className="font-bold text-emerald-400 tabular-nums shrink-0">
-                          +R$ {formatMoney(h.juros_economizados, hideValues)}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-bold text-emerald-400 tabular-nums">
+                            +R$ {formatMoney(h.juros_economizados, hideValues)}
+                          </span>
+                          {onExcluirAmortizacao && (
+                            <button
+                              type="button"
+                              onClick={() => onExcluirAmortizacao(h.id)}
+                              className="p-1 rounded-md bg-[#181a20] text-zinc-500 hover:text-rose-400"
+                              title="Remover registro de amortização"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -2972,9 +3188,9 @@ function ContasFixasView({
                   <div>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <p className="text-xs font-semibold text-zinc-100">{desc}</p>
-                      {isAutoMacro(i) && (
+                      {isAutoSync(i) && (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold">
-                          🤖 Auto
+                          Auto
                         </span>
                       )}
                     </div>
@@ -3221,21 +3437,31 @@ function CarteiraView({ ativosVar, hist, ativosFixos, liveCrypto, cdiMensal, cai
         <InfoCard title="Renda Fixa" qtd={ativosFixos.length} val={totalFixa} rentPct={rentFixa} hasCost={custoFixa > 0} hideValues={hideValues} dotColor="bg-emerald-500" onClick={() => onAbrirDetalhe('Renda Fixa')} />
       </div>
 
-      <button
-        onClick={onNovoInvestimento}
-        className="w-full py-3.5 rounded-2xl bg-[#121318] hover:bg-[#161820] border border-[#1f2128] text-xs font-semibold text-emerald-400 flex items-center justify-center gap-2"
-      >
-        <Plus size={16} /> Registrar Nova Aplicação ou Ordem
-      </button>
+      <div className="grid grid-cols-2 gap-2.5">
+        <button
+          onClick={onNovoInvestimento}
+          className="py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center justify-center gap-1.5 shadow-lg"
+        >
+          <Plus size={15} /> Nova Aplicação
+        </button>
+        <button
+          onClick={() => onAbrirDetalhe('Ordens')}
+          className="py-3.5 rounded-2xl card-private hover:border-emerald-500/30 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5"
+        >
+          <History size={15} className="text-emerald-400" /> Histórico de Ordens ({hist.length})
+        </button>
+      </div>
     </div>
   );
 }
 
-function CarteiraDetalheView({ tipo, ativosVar, hist, ativosFixos, liveCrypto, cdiMensal, hideValues, onVoltar, onEdit, onDelete }) {
+function CarteiraDetalheView({ tipo, ativosVar, hist, ativosFixos, liveCrypto, cdiMensal, hideValues, onVoltar, onEdit, onEditVariavel, onEditOrdem, onDelete }) {
   const isF = tipo === 'Renda Fixa';
+  const isOrdens = tipo === 'Ordens';
   let lista = [];
   
   if (isF) lista = ativosFixos;
+  else if (isOrdens) lista = hist;
   else if (tipo === 'Cripto') lista = consolidarCriptos(hist, liveCrypto);
   else lista = ativosVar.filter(a => safeString(a.dados[1]).toUpperCase().includes(tipo.toUpperCase()));
 
@@ -3243,12 +3469,53 @@ function CarteiraDetalheView({ tipo, ativosVar, hist, ativosFixos, liveCrypto, c
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <button onClick={onVoltar} className="flex items-center gap-1.5 text-zinc-300 hover:text-white font-medium text-xs"><ArrowLeft size={16}/> Voltar à Carteira</button>
-        <span className="text-xs font-semibold text-zinc-400">{tipo}</span>
+        <span className="text-xs font-semibold text-zinc-400">{isOrdens ? `Histórico de Ordens (${hist.length})` : tipo}</span>
       </div>
 
       {lista.length === 0 ? (
-        <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-6 text-center text-xs text-zinc-500">
-          Nenhum ativo encontrado nesta classe.
+        <div className="card-private rounded-2xl p-6 text-center text-xs text-zinc-500">
+          Nenhum registro encontrado nesta classe.
+        </div>
+      ) : isOrdens ? (
+        <div className="space-y-2.5">
+          {hist.map((o, idx) => {
+            const dOp = parseDataBR(o.dados[5]);
+            const ticker = safeString(o.dados[6]);
+            const operacao = safeString(o.dados[7]).toUpperCase();
+            const qtd = parseCurrency(o.dados[8]);
+            const val = parseCurrency(o.dados[9]);
+            const classe = safeString(o.dados[10]) || 'Ação';
+            const corOp = operacao === 'COMPRA'
+              ? 'bg-blue-500/15 text-blue-400'
+              : operacao === 'PROVENTO'
+                ? 'bg-emerald-500/15 text-emerald-400'
+                : 'bg-amber-500/15 text-amber-400';
+
+            return (
+              <div key={o.linha || idx} className="p-4 card-private rounded-2xl flex justify-between items-center gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-zinc-100">{ticker}</span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-md font-semibold ${corOp}`}>{operacao}</span>
+                    <span className="text-[10px] text-zinc-500">{classe}</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    {dOp ? formatDateToBR(dOp) : '--/--/----'} • Qtd: {qtd} • Total: <strong className="text-zinc-200">R$ {formatMoney(val, hideValues)}</strong>
+                  </p>
+                </div>
+                <div className="flex gap-1 shrink-0">
+                  {onEditOrdem && (
+                    <button onClick={() => onEditOrdem(o)} className="p-2 rounded-lg bg-[#181a20] text-zinc-400 hover:text-white" title="Editar ordem">
+                      <Edit size={14} />
+                    </button>
+                  )}
+                  <button onClick={() => onDelete(o.linha, 'DB_Historico_Ordens')} className="p-2 rounded-lg bg-[#181a20] text-zinc-400 hover:text-rose-400" title="Excluir ordem">
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : lista.map((i, idx) => {
         if (isF) {
@@ -3319,9 +3586,21 @@ function CarteiraDetalheView({ tipo, ativosVar, hist, ativosFixos, liveCrypto, c
                 </div>
                 <p className="text-[11px] text-zinc-400 mt-0.5">Quantidade: {qtd} • Preço Médio: R$ {formatMoney(precoMedio, hideValues)}</p>
               </div>
-              <button onClick={() => onEdit(i, 'resgate', tipo)} className="bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg text-emerald-400 text-[11px] font-medium flex items-center gap-1.5">
-                <HandCoins size={14}/> Vender
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button onClick={() => onEdit(i, 'resgate', tipo)} className="bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1.5 rounded-lg text-emerald-400 text-[11px] font-medium flex items-center gap-1">
+                  <HandCoins size={14}/> Vender
+                </button>
+                {tipo !== 'Cripto' && onEditVariavel && (
+                  <button onClick={() => onEditVariavel(i)} className="bg-[#181a20] p-2 rounded-lg text-zinc-400 hover:text-white" title="Editar posição manualmente">
+                    <Edit size={14}/>
+                  </button>
+                )}
+                {tipo !== 'Cripto' && (
+                  <button onClick={() => onDelete(i.linha, 'DB_Investimentos_Variaveis')} className="bg-[#181a20] p-2 rounded-lg text-zinc-400 hover:text-rose-400" title="Excluir ativo">
+                    <Trash2 size={14}/>
+                  </button>
+                )}
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3 border-t border-[#1f2128] pt-3 text-xs">
               <div><p className="text-[11px] text-zinc-500">Custo de Aquisição</p><p className="font-semibold text-zinc-300 tabular-nums">R$ {formatMoney(custoTotal, hideValues)}</p></div>
@@ -4099,7 +4378,7 @@ function CartoesView({
                   const isPago = safeString(i.dados[11]).toUpperCase() === 'PAGO';
                   const isFixo = safeString(i.dados[6]).toUpperCase() === 'FIXO';
                   const dCompraStr = cleanDateStr(i.dados[12]);
-                  const autoMacro = isAutoMacro(i);
+                  const autoSync = isAutoSync(i);
 
                   return (
                     <div key={idx} className={`p-4 flex justify-between items-center ${isPago ? 'opacity-60' : ''}`}>
@@ -4110,9 +4389,9 @@ function CartoesView({
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <p className="text-xs font-semibold text-zinc-100">{i.dados[8]}</p>
-                            {autoMacro && (
+                            {autoSync && (
                               <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300 font-semibold">
-                                🤖 Auto
+                                Auto
                               </span>
                             )}
                           </div>
@@ -4470,7 +4749,7 @@ function RolagemModal({ item, totalAtual, onClose, onSave }) {
 function LancamentoModal({
   tipo, setTipo, onClose, onSave, onSaveLote, meusBancos, infoBancos, cdiMensal,
   editItem, resgateAtivoTipo, devedorPreSelecionado, subtipoContaPre, nomesClientes, setCustomDialog,
-  regrasLugares = [], onSaveRegraRapida, onAbrirComprovante
+  regrasLugares = [], dividasFuturas = [], onSaveRegraRapida, onAbrirComprovante
 }) {
   const hojeISO = new Date().toISOString().split('T')[0];
   const bancoInicial = meusBancos[0] || 'Dinheiro';
@@ -4479,6 +4758,9 @@ function LancamentoModal({
     data: hojeISO,
     dataVenc: calcularDataFaturaSugerida(hojeISO, bancoInicial, infoBancos),
     banco: bancoInicial,
+    contaDestino: bancoInicial,
+    statusConta: 'Pendente',
+    dividaId: '',
     ativoTipo: resgateAtivoTipo || 'Ação',
     subTipo: 'CDB',
     subTipoConta: subtipoContaPre || 'Conta Fixa',
@@ -4542,6 +4824,8 @@ function LancamentoModal({
           nome: d[8],
           categoria: d[9] || 'Contas Fixas',
           banco: d[10] || 'Boleto / Débito',
+          statusConta: d[11] || 'Pendente',
+          dividaId: editItem.divida_id || '',
           data: toInp(d[12] || d[5]) || hojeISO
         }));
       } else if (tipo === 'cartao') {
@@ -4566,7 +4850,8 @@ function LancamentoModal({
           adNoturno: '',
           outros: parseCurrency(d[9]),
           descontos: parseCurrency(d[10]),
-          nome: safeString(d[12])
+          nome: safeString(d[12]),
+          contaDestino: editItem.conta_destino || bancoInicial
         }));
       } else if (tipo === 'ativo') {
         const isFixa = d[10] ? ['CDB', 'CDI', 'TESOURO', 'LCI', 'LCA'].some(k => safeString(d[10]).toUpperCase().includes(k)) : true;
@@ -4619,7 +4904,7 @@ function LancamentoModal({
 
   return (
     <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[100] flex items-end md:items-center justify-center p-3">
-      <div className="bg-[#121318] w-full max-w-md rounded-2xl border border-[#1f2128] p-6 shadow-2xl overflow-y-auto max-h-[90vh]">
+      <div className="bg-[#121318] w-full max-w-md rounded-2xl border border-[#1f2128] p-6 shadow-2xl overflow-y-auto max-h-[90vh] animate-modal-in">
         <div className="flex justify-between items-center mb-5 pb-3 border-b border-[#1f2128]">
           <h3 className="font-semibold text-sm text-zinc-100">{tituloModal()}</h3>
           <button onClick={onClose} className="p-2 bg-[#181a20] rounded-lg text-zinc-400 hover:text-white"><X size={18}/></button>
@@ -4664,8 +4949,8 @@ function LancamentoModal({
               aba = 'bdLancamentos';
               const valorConta = parseCurrency(formData.valor);
               const cat = safeString(formData.categoria) || (formData.subTipoConta.includes('Obra') || formData.subTipoConta.includes('Imóvel') ? 'Imóvel / Obra' : 'Contas Fixas');
-              const meio = formData.subTipoConta === 'Pix / Débito' ? 'Pix / Conta' : 'Boleto / Débito';
-              const statusInicial = formData.subTipoConta === 'Pix / Débito' ? 'Pago' : (editItem?.dados[11] || 'Pendente');
+              const meio = formData.banco || (formData.subTipoConta === 'Pix / Débito' ? 'Pix / Conta' : 'Boleto / Débito');
+              const statusInicial = editItem ? (formData.statusConta || editItem?.dados[11] || 'Pendente') : (formData.subTipoConta === 'Pix / Débito' ? 'Pago' : 'Pendente');
               const qtdMeses = !editItem ? Math.max(1, parseInt(formData.mesesRepetirConta) || 1) : 1;
 
               if (qtdMeses > 1) {
@@ -4685,11 +4970,13 @@ function LancamentoModal({
                     vMesBR
                   ]);
                 }
-                onSaveLote(lotes, aba, `${qtdMeses} meses de ${formData.nome} agendados.`);
+                onSaveLote(lotes, aba, `${qtdMeses} meses de ${formData.nome} agendados.`, formData.dividaId ? { divida_id: formData.dividaId } : {});
                 return;
               }
 
               p = [vBR, formData.subTipoConta, valorConta, formData.nome, cat, meio, statusInicial, dBR || vBR];
+              onSave(p, aba, editItem?.linha, false, { divida_id: formData.dividaId || null });
+              return;
             } else if (tipo === 'devedor') {
               aba = 'bdDevedores';
               p = [dBR, formData.nome.trim(), parseCurrency(formData.valor), vBR, editItem?.dados[9] || "Pendente", parseCurrency(formData.juros), "App"];
@@ -4749,7 +5036,7 @@ function LancamentoModal({
               const out = parseCurrency(formData.outros);
               const d = parseCurrency(formData.descontos);
               const desc = safeString(formData.nome);
-              p = [dBR, b, h5, h1, dsr + adN + out, d, b + h5 + h1 + (dsr + adN + out) - d, desc];
+              p = [dBR, b, h5, h1, dsr + adN + out, d, b + h5 + h1 + (dsr + adN + out) - d, desc, formData.contaDestino || ''];
             } else if (tipo === 'resgate') {
               if (formData.ativoTipo === 'Renda Fixa') {
                 const resgateVal = parseCurrency(formData.valor);
@@ -4806,7 +5093,7 @@ function LancamentoModal({
 
                 <input
                   type="text"
-                  placeholder="Descrição ou Razão Social (ex: Opea Seguros, Juros de Obra, Bar do Nelson)"
+                  placeholder="Descrição ou Razão Social (ex: Parcela Apto, Juros de Obra, Energia)"
                   value={formData.nome}
                   className={inputClass}
                   onChange={e => {
@@ -4843,11 +5130,23 @@ function LancamentoModal({
                 </button>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="bg-[#0d0e13] p-3 rounded-xl border border-[#1f2128]">
-                    <span className="text-[10px] font-medium text-zinc-400 mb-1 block">Data de Vencimento *</span>
-                    <input type="date" value={formData.dataVenc} className="w-full bg-transparent text-xs font-semibold text-zinc-100 outline-none" onChange={e => setFormData({...formData, dataVenc: e.target.value})} required />
+                  <div>
+                    <label className="text-[10px] text-zinc-400 block mb-1">Conta / Meio de Pagamento</label>
+                    <select value={formData.banco} onChange={e => setFormData({ ...formData, banco: e.target.value })} className={inputClass}>
+                      <option value="Boleto / Débito" className="bg-zinc-900">Boleto / Débito</option>
+                      <option value="Pix / Conta" className="bg-zinc-900">Pix / Conta</option>
+                      {meusBancos.map((b, i) => <option key={i} value={b} className="bg-zinc-900">{b}</option>)}
+                    </select>
                   </div>
-                  {!editItem && (
+                  {editItem ? (
+                    <div>
+                      <label className="text-[10px] text-zinc-400 block mb-1">Status do Pagamento</label>
+                      <select value={formData.statusConta} onChange={e => setFormData({ ...formData, statusConta: e.target.value })} className={inputClass}>
+                        <option value="Pendente" className="bg-zinc-900">Pendente</option>
+                        <option value="Pago" className="bg-zinc-900">Pago</option>
+                      </select>
+                    </div>
+                  ) : (
                     <div className="bg-[#0d0e13] p-3 rounded-xl border border-[#1f2128]">
                       <span className="text-[10px] font-medium text-zinc-400 mb-1 block">Repetir nos próximos</span>
                       <select
@@ -4861,6 +5160,23 @@ function LancamentoModal({
                       </select>
                     </div>
                   )}
+                </div>
+
+                {dividasFuturas.length > 0 && (
+                  <div>
+                    <label className="text-[10px] text-zinc-400 block mb-1">Vincular a Contrato / Financiamento (opcional)</label>
+                    <select value={formData.dividaId} onChange={e => setFormData({ ...formData, dividaId: e.target.value })} className={inputClass}>
+                      <option value="" className="bg-zinc-900">Sem vínculo específico</option>
+                      {dividasFuturas.map(df => (
+                        <option key={df.id} value={df.id} className="bg-zinc-900">{df.nome}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="bg-[#0d0e13] p-3 rounded-xl border border-[#1f2128]">
+                  <span className="text-[10px] font-medium text-zinc-400 mb-1 block">Data de Vencimento *</span>
+                  <input type="date" value={formData.dataVenc} className="w-full bg-transparent text-xs font-semibold text-zinc-100 outline-none" onChange={e => setFormData({...formData, dataVenc: e.target.value})} required />
                 </div>
               </>
             ) : tipo === 'salario' ? (
@@ -4877,16 +5193,25 @@ function LancamentoModal({
                   <input type="number" step="any" placeholder="Outros" value={formData.outros} className={inputClass} onChange={e => setFormData({...formData, outros: e.target.value})} />
                 </div>
                 <input type="number" step="any" placeholder="Descontos R$" value={formData.descontos} className={`${inputClass} text-rose-400`} onChange={e => setFormData({...formData, descontos: e.target.value})} />
-                <div className="bg-[#0d0e13] p-3.5 rounded-xl border border-[#1f2128]">
-                  <span className="text-[10px] font-medium text-zinc-400 mb-1 block">Data do Crédito</span>
-                  <input type="date" value={formData.data} className="w-full bg-transparent text-xs font-semibold text-zinc-100 outline-none" onChange={e => setFormData({...formData, data: e.target.value})} required />
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="bg-[#0d0e13] p-3 rounded-xl border border-[#1f2128]">
+                    <span className="text-[10px] font-medium text-zinc-400 mb-1 block">Data do Crédito</span>
+                    <input type="date" value={formData.data} className="w-full bg-transparent text-xs font-semibold text-zinc-100 outline-none" onChange={e => setFormData({...formData, data: e.target.value})} required />
+                  </div>
+                  <div className="bg-[#0d0e13] p-3 rounded-xl border border-[#1f2128]">
+                    <span className="text-[10px] font-medium text-zinc-400 mb-1 block">Conta Destino (Credita Saldo)</span>
+                    <select value={formData.contaDestino} onChange={e => setFormData({ ...formData, contaDestino: e.target.value })} className="w-full bg-transparent text-xs font-semibold text-emerald-400 outline-none">
+                      <option value="" className="bg-zinc-900">Não creditar</option>
+                      {meusBancos.map((b, i) => <option key={i} value={b} className="bg-zinc-900">{b}</option>)}
+                    </select>
+                  </div>
                 </div>
               </>
             ) : tipo === 'cartao' ? (
               <>
                 <input
                   type="text"
-                  placeholder="Estabelecimento ou Razão Social (ex: Bar do Nelson)"
+                  placeholder="Estabelecimento ou Razão Social"
                   value={formData.nome}
                   className={inputClass}
                   onChange={e => {
@@ -5119,15 +5444,227 @@ function LancamentoModal({
 }
 
 // ==========================================
+// MODAIS DE EDIÇÃO TOTAL (AÇÕES/FIIs E HISTÓRICO DE ORDENS)
+// ==========================================
+function EditarAtivoVariavelModal({ item, onClose, onSave }) {
+  const d = item?.dados || [];
+  const [ticker, setTicker] = useState(d[0] || '');
+  const [tipo, setTipo] = useState(d[1] || 'Ação');
+  const [quantidade, setQuantidade] = useState(String(parseCurrency(d[2])));
+  const [precoMedio, setPrecoMedio] = useState(String(parseCurrency(d[3])));
+  const [custoTotal, setCustoTotal] = useState(String(parseCurrency(d[4])));
+  const [cotacao, setCotacao] = useState(String(parseCurrency(d[5])));
+  const [provento, setProvento] = useState(String(parseCurrency(d[11])));
+  const [dataProvento, setDataProvento] = useState(d[12] || '');
+
+  const inputCls = "w-full bg-[#181a20] border border-[#272a34] rounded-xl p-3 text-xs font-medium text-zinc-100 outline-none focus:border-emerald-500/50";
+
+  return (
+    <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[310] flex items-end md:items-center justify-center p-3">
+      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4 animate-modal-in max-h-[90vh] overflow-y-auto">
+        <div className="flex justify-between items-center border-b border-[#1f2128] pb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">Editar Posição ({d[0]})</h3>
+            <p className="text-[11px] text-zinc-400">Ajuste quantidade, preço médio, custo ou proventos</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg bg-[#181a20] text-zinc-400 hover:text-white"><X size={17}/></button>
+        </div>
+
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSave([
+              ticker.trim().toUpperCase(),
+              tipo,
+              parseCurrency(quantidade),
+              parseCurrency(precoMedio),
+              parseCurrency(custoTotal),
+              parseCurrency(cotacao),
+              parseCurrency(provento),
+              dataProvento.trim()
+            ]);
+          }}
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Ticker *</label>
+              <input type="text" value={ticker} onChange={e => setTicker(e.target.value.toUpperCase())} className={inputCls} required />
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Classe</label>
+              <select value={tipo} onChange={e => setTipo(e.target.value)} className={inputCls}>
+                <option value="Ação">Ação</option>
+                <option value="FII">FII</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Quantidade *</label>
+              <input
+                type="number"
+                step="any"
+                value={quantidade}
+                onChange={e => {
+                  const q = e.target.value;
+                  setQuantidade(q);
+                  const pm = parseCurrency(precoMedio);
+                  if (pm > 0) setCustoTotal(String(Number((parseCurrency(q) * pm).toFixed(2))));
+                }}
+                className={inputCls}
+                required
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Preço Médio (R$)</label>
+              <input
+                type="number"
+                step="any"
+                value={precoMedio}
+                onChange={e => {
+                  const pm = e.target.value;
+                  setPrecoMedio(pm);
+                  const q = parseCurrency(quantidade);
+                  if (q > 0) setCustoTotal(String(Number((q * parseCurrency(pm)).toFixed(2))));
+                }}
+                className={inputCls}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Custo Total (R$)</label>
+              <input type="number" step="any" value={custoTotal} onChange={e => setCustoTotal(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Cotação Atual (R$)</label>
+              <input type="number" step="any" value={cotacao} onChange={e => setCotacao(e.target.value)} className={inputCls} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Provento Previsto (R$)</label>
+              <input type="number" step="any" value={provento} onChange={e => setProvento(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Data Provento (ex: 15/01)</label>
+              <input type="text" value={dataProvento} onChange={e => setDataProvento(e.target.value)} className={inputCls} />
+            </div>
+          </div>
+
+          <div className="flex gap-2.5 pt-2">
+            <button type="button" onClick={onClose} className="flex-1 py-3 rounded-xl bg-[#181a20] text-zinc-300 text-xs font-medium">Cancelar</button>
+            <button type="submit" className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Salvar Posição</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function EditarOrdemModal({ item, onClose, onSave }) {
+  const d = item?.dados || [];
+  const dtInit = parseDataBR(d[5]) ? formatDateToISO(parseDataBR(d[5])) : new Date().toISOString().split('T')[0];
+  const [dataOp, setDataOp] = useState(dtInit);
+  const [ticker, setTicker] = useState(d[6] || '');
+  const [operacao, setOperacao] = useState(safeString(d[7]).toUpperCase() || 'COMPRA');
+  const [quantidade, setQuantidade] = useState(String(parseCurrency(d[8])));
+  const [valorTotal, setValorTotal] = useState(String(parseCurrency(d[9])));
+  const [classe, setClasse] = useState(d[10] || 'Ação');
+  const [taxas, setTaxas] = useState(String(parseCurrency(d[11])));
+
+  const inputCls = "w-full bg-[#181a20] border border-[#272a34] rounded-xl p-3 text-xs font-medium text-zinc-100 outline-none focus:border-emerald-500/50";
+
+  return (
+    <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[310] flex items-end md:items-center justify-center p-3">
+      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4 animate-modal-in">
+        <div className="flex justify-between items-center border-b border-[#1f2128] pb-3">
+          <div>
+            <h3 className="text-sm font-semibold text-zinc-100">Editar Ordem ({d[6]})</h3>
+            <p className="text-[11px] text-zinc-400">Altere qualquer dado desta movimentação</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg bg-[#181a20] text-zinc-400 hover:text-white"><X size={17}/></button>
+        </div>
+
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const dBR = dataOp ? dataOp.split('-').reverse().join('/') : '';
+            onSave([dBR, ticker.trim().toUpperCase(), operacao, parseCurrency(quantidade), parseCurrency(valorTotal), classe, parseCurrency(taxas)]);
+          }}
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Ticker / Ativo *</label>
+              <input type="text" value={ticker} onChange={e => setTicker(e.target.value.toUpperCase())} className={inputCls} required />
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Operação</label>
+              <select value={operacao} onChange={e => setOperacao(e.target.value)} className={inputCls}>
+                <option value="COMPRA">COMPRA</option>
+                <option value="VENDA">VENDA</option>
+                <option value="PROVENTO">PROVENTO</option>
+                <option value="RESGATE">RESGATE</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Quantidade</label>
+              <input type="number" step="any" value={quantidade} onChange={e => setQuantidade(e.target.value)} className={inputCls} required />
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Valor Total / Unit. (R$)</label>
+              <input type="number" step="any" value={valorTotal} onChange={e => setValorTotal(e.target.value)} className={inputCls} required />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Classe</label>
+              <select value={classe} onChange={e => setClasse(e.target.value)} className={inputCls}>
+                <option value="Ação">Ação</option>
+                <option value="FII">FII</option>
+                <option value="Cripto">Cripto</option>
+                <option value="Renda Fixa">Renda Fixa</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Taxas (R$)</label>
+              <input type="number" step="any" value={taxas} onChange={e => setTaxas(e.target.value)} className={inputCls} />
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Data</label>
+              <input type="date" value={dataOp} onChange={e => setDataOp(e.target.value)} className={inputCls} required />
+            </div>
+          </div>
+
+          <div className="flex gap-2.5 pt-2">
+            <button type="button" onClick={onClose} className="flex-1 py-3 rounded-xl bg-[#181a20] text-zinc-300 text-xs font-medium">Cancelar</button>
+            <button type="submit" className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Salvar Ordem</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ==========================================
 // COMPONENTES VISUAIS BANCÁRIOS
 // ==========================================
 function QuickBankAction({ icon, label, onClick }) {
   return (
     <button
       onClick={onClick}
-      className="flex flex-col items-center gap-1.5 min-w-[68px] p-2.5 rounded-xl bg-[#121318] border border-[#1f2128] hover:border-zinc-700 active:scale-95 transition-all shrink-0"
+      className="flex flex-col items-center gap-1.5 min-w-[70px] p-2.5 rounded-2xl card-private hover:border-emerald-500/35 shrink-0"
     >
-      <div className="w-9 h-9 rounded-xl bg-[#181a20] text-emerald-400 flex items-center justify-center">
+      <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/15 text-emerald-400 flex items-center justify-center">
         {icon}
       </div>
       <span className="text-[11px] font-medium text-zinc-300 whitespace-nowrap">{label}</span>
@@ -5137,11 +5674,11 @@ function QuickBankAction({ icon, label, onClick }) {
 
 function ChoiceBtn({ onClick, icon, label, sub }) {
   return (
-    <button onClick={onClick} className="bg-[#181a20] hover:bg-zinc-800/80 border border-[#252830] p-4 rounded-xl flex flex-col items-start gap-2 active:scale-95 transition-all text-left">
-      <div className="p-2 rounded-lg bg-[#121318]">{icon}</div>
+    <button onClick={onClick} className="bg-[#181a20] hover:bg-zinc-800/80 border border-white/[0.07] hover:border-emerald-500/30 p-4 rounded-2xl flex flex-col items-start gap-2 text-left">
+      <div className="p-2 rounded-xl bg-[#121318] border border-white/[0.05]">{icon}</div>
       <div>
         <span className="font-semibold text-xs text-zinc-100 block">{label}</span>
-        {sub && <span className="text-[10px] text-zinc-500 block mt-0.5">{sub}</span>}
+        {sub && <span className="text-[10px] text-zinc-400 block mt-0.5">{sub}</span>}
       </div>
     </button>
   );
@@ -5149,16 +5686,17 @@ function ChoiceBtn({ onClick, icon, label, sub }) {
 
 function NavButton({ icon, label, active, onClick }) {
   return (
-    <button onClick={onClick} className={`flex flex-col items-center gap-1 py-1.5 px-2 transition-all ${active ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-300'}`}>
+    <button onClick={onClick} className={`relative flex flex-col items-center gap-1 py-1.5 px-3 rounded-xl ${active ? 'text-emerald-400' : 'text-zinc-500 hover:text-zinc-300'}`}>
+      {active && <span className="w-5 h-0.5 rounded-full bg-emerald-400 absolute top-0" />}
       {icon}
-      <span className="text-[10px] font-medium tracking-tight">{label}</span>
+      <span className="text-[10px] font-semibold tracking-tight">{label}</span>
     </button>
   );
 }
 
 function InfoCard({ title, qtd, val, rentPct = 0, hasCost = false, hideValues, dotColor, onClick }) {
   return (
-    <div onClick={onClick} className="bg-[#121318] border border-[#1f2128] hover:border-zinc-700 p-4 rounded-2xl cursor-pointer active:scale-95 transition-all">
+    <div onClick={onClick} className="card-private hover:border-emerald-500/30 p-4 rounded-2xl cursor-pointer active:scale-[0.97] transition-all">
       <div className="flex items-center justify-between mb-2">
         <span className={`w-2 h-2 rounded-full ${dotColor}`} />
         <div className="flex items-center gap-1.5">

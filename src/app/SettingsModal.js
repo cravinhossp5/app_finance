@@ -202,7 +202,7 @@ export function RegraLugarRapidaModal({ itemInicial, dividasFuturas = [], onClos
             <label className="text-[11px] text-zinc-400 block mb-1">Como aparece na notificação do banco / Razão Social *</label>
             <input
               type="text"
-              placeholder="Ex: opea seguros, bar do nelson, pag*nelson"
+              placeholder="Ex: razão social que aparece no Pix, boleto ou fatura"
               value={termo}
               onChange={e => setTermo(e.target.value)}
               className={inputCls}
@@ -215,7 +215,7 @@ export function RegraLugarRapidaModal({ itemInicial, dividasFuturas = [], onClos
               <label className="text-[11px] text-zinc-400 block mb-1">Nome limpo no App *</label>
               <input
                 type="text"
-                placeholder="Ex: Parcela Apartamento, Bar do Nelson"
+                placeholder="Ex: Parcela Apartamento, Lanchonete"
                 value={nomeExibicao}
                 onChange={e => setNomeExibicao(e.target.value)}
                 className={inputCls}
@@ -282,7 +282,7 @@ export function RegraLugarRapidaModal({ itemInicial, dividasFuturas = [], onClos
 // =========================================================
 // MODAL PARA CADASTRAR / EDITAR DÍVIDA FUTURA OU CONTRATO DO APTO
 // =========================================================
-export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarParcelasPlanilha }) {
+export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida }) {
   const [nome, setNome] = useState(itemInicial?.nome || '');
   const [ehImovel, setEhImovel] = useState(itemInicial ? Boolean(itemInicial.ehImovel) : true);
   const [sistemaAmortizacao, setSistemaAmortizacao] = useState(itemInicial?.sistemaAmortizacao || 'PRICE');
@@ -488,7 +488,7 @@ export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarP
                 onClick={() => setAgendarParcelasAgora(!agendarParcelasAgora)}
                 className="w-full flex justify-between items-center text-xs font-medium text-zinc-300"
               >
-                <span>Gerar parcelas futuras na planilha agora?</span>
+                <span>Agendar parcelas futuras automaticamente agora?</span>
                 <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${agendarParcelasAgora ? 'bg-emerald-600 text-white' : 'bg-[#181a20] text-zinc-400'}`}>
                   {agendarParcelasAgora ? 'Sim' : 'Não'}
                 </span>
@@ -552,11 +552,11 @@ export default function SettingsModal({
   onAbrirComprovante,
   onImportarLoteCartao,
   onProcessarNotificacaoAuto,
-  onDispararTelegram,
   onExportBackup,
   showToast
 }) {
-  const [abaAtiva, setAbaAtiva] = useState(abaInicialModal || 'geral');
+  const VALID_TABS = ['geral', 'automacao', 'bancos', 'lugares', 'importar', 'seguranca'];
+  const [abaAtiva, setAbaAtiva] = useState(VALID_TABS.includes(abaInicialModal) ? abaInicialModal : 'geral');
 
   const [formConfig, setFormConfig] = useState({
     titular: settings.titular || 'Private',
@@ -568,20 +568,22 @@ export default function SettingsModal({
     abaInicial: settings.abaInicial || 'dashboard'
   });
 
-  // Estados de Novo Lugar / Razão Social
+  // Estados de Novo/Editar Lugar / Razão Social
+  const [editRegraId, setEditRegraId] = useState(null);
   const [novoTermo, setNovoTermo] = useState('');
   const [novoNomeExib, setNovoNomeExib] = useState('');
   const [novaCatLugar, setNovaCatLugar] = useState('');
   const [novoTipoLugar, setNovoTipoLugar] = useState('Padrao');
+  const [novaDividaLugar, setNovaDividaLugar] = useState('');
 
-  // Estados de Gerenciamento de Bancos & Saldos Reais
+  // Estados de Gerenciamento Completo de Bancos, Cartões & Saldos Reais
   const [novoBancoNome, setNovoBancoNome] = useState('');
   const [novoBancoFech, setNovoBancoFech] = useState(25);
   const [novoBancoVenc, setNovoBancoVenc] = useState(10);
   const [novoBancoSaldo, setNovoBancoSaldo] = useState('');
   const [novoBancoLimite, setNovoBancoLimite] = useState('');
-  const [editSaldoBancoId, setEditSaldoBancoId] = useState(null);
-  const [editSaldoValor, setEditSaldoValor] = useState('');
+  const [novoBancoCor, setNovoBancoCor] = useState('#10b981');
+  const [editBancoForm, setEditBancoForm] = useState(null);
   const [pushLoading, setPushLoading] = useState(false);
 
   // Estados do Importador de Faturas
@@ -640,7 +642,7 @@ export default function SettingsModal({
 
   return (
     <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[280] flex items-end md:items-center justify-center p-2 md:p-4">
-      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-modal-in">
         <div className="px-5 py-4 border-b border-[#1f2128] flex justify-between items-center">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">Configurações & Central de Automação</h3>
@@ -796,14 +798,34 @@ export default function SettingsModal({
           {abaAtiva === 'lugares' && (
             <div className="space-y-4">
               <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-3">
-                <span className="text-xs font-semibold text-zinc-200 block">Pré-definir Novo Lugar ou Razão Social</span>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-200">
+                    {editRegraId ? 'Editar Regra de Lugar / Razão Social' : 'Pré-definir Novo Lugar ou Razão Social'}
+                  </span>
+                  {editRegraId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditRegraId(null);
+                        setNovoTermo('');
+                        setNovoNomeExib('');
+                        setNovaCatLugar('');
+                        setNovoTipoLugar('Padrao');
+                        setNovaDividaLugar('');
+                      }}
+                      className="text-[10px] text-zinc-400 hover:text-white"
+                    >
+                      Cancelar edição
+                    </button>
+                  )}
+                </div>
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  Cadastre o nome ou razão social que aparece na notificação do banco (ex: <strong>opea seguros LTDA</strong> para abater parcela do apartamento, ou <strong>Bar do nelson</strong> para cair como <em>Fastfood</em> tanto no Pix quanto no Cartão).
+                  Cadastre a razão social ou nome que aparece em comprovantes, e-mails bancários ou faturas para categorizar e dar baixa automaticamente.
                 </p>
 
                 <input
                   type="text"
-                  placeholder="Nome na notificação / Razão Social (ex: opea seguros, bar do nelson)"
+                  placeholder="Razão Social ou trecho do extrato *"
                   value={novoTermo}
                   onChange={e => setNovoTermo(e.target.value)}
                   className={inputCls}
@@ -812,14 +834,14 @@ export default function SettingsModal({
                 <div className="grid grid-cols-2 gap-2.5">
                   <input
                     type="text"
-                    placeholder="Nome limpo (ex: Bar do Nelson)"
+                    placeholder="Nome limpo no app"
                     value={novoNomeExib}
                     onChange={e => setNovoNomeExib(e.target.value)}
                     className={inputCls}
                   />
                   <input
                     type="text"
-                    placeholder="Categoria (ex: Fastfood)"
+                    placeholder="Categoria (ex: Alimentação)"
                     value={novaCatLugar}
                     onChange={e => setNovaCatLugar(e.target.value)}
                     className={inputCls}
@@ -838,29 +860,48 @@ export default function SettingsModal({
                   <option value="Padrao">Gasto Normal (Pix, Débito e Cartão de Crédito)</option>
                   <option value="Parcela Imóvel">Quitar Parcela do Apartamento (Abate do Contrato)</option>
                   <option value="Juros de Obra">Lançar como Juros de Obra (Não abate do Contrato)</option>
-                  <option value="Conta Fixa">Quitar Conta Fixa / Dívida Futura</option>
+                  <option value="Conta Fixa">Quitar Conta Fixa / Financiamento</option>
                 </select>
+
+                {(novoTipoLugar === 'Parcela Imóvel' || novoTipoLugar === 'Conta Fixa') && dividasFuturas.length > 0 && (
+                  <select
+                    value={novaDividaLugar}
+                    onChange={e => setNovaDividaLugar(e.target.value)}
+                    className={inputCls}
+                  >
+                    <option value="">Vincular a contrato/financiamento (opcional)</option>
+                    {dividasFuturas.map(d => (
+                      <option key={d.id} value={d.id}>{d.nome}</option>
+                    ))}
+                  </select>
+                )}
 
                 <button
                   type="button"
                   onClick={() => {
                     if (!novoTermo.trim()) return;
-                    const novaRegra = {
-                      id: `regra_${Date.now()}`,
+                    const regraObj = {
+                      id: editRegraId || `regra_${Date.now()}`,
                       termo: novoTermo.trim(),
                       nomeExibicao: novoNomeExib.trim() || novoTermo.trim(),
                       categoria: novaCatLugar.trim() || 'Geral',
                       tipoLancamento: novoTipoLugar,
-                      dividaId: novoTipoLugar === 'Parcela Imóvel' ? 'contrato_apto' : ''
+                      dividaId: novaDividaLugar || ''
                     };
-                    onSaveRegrasLugares([novaRegra, ...regrasLugares]);
+                    const listaAtualizada = editRegraId
+                      ? regrasLugares.map(r => (r.id === editRegraId ? regraObj : r))
+                      : [regraObj, ...regrasLugares];
+                    onSaveRegrasLugares(listaAtualizada);
+                    setEditRegraId(null);
                     setNovoTermo('');
                     setNovoNomeExib('');
                     setNovaCatLugar('');
+                    setNovoTipoLugar('Padrao');
+                    setNovaDividaLugar('');
                   }}
-                  className="w-full py-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
                 >
-                  <Plus size={15}/> Salvar Lugar na Nuvem
+                  <Plus size={15}/> {editRegraId ? 'Atualizar Regra' : 'Salvar Lugar na Nuvem'}
                 </button>
               </div>
 
@@ -871,25 +912,43 @@ export default function SettingsModal({
                 {regrasLugares.length === 0 ? (
                   <p className="text-xs text-zinc-500 text-center py-4">Nenhum lugar pré-definido cadastrado.</p>
                 ) : regrasLugares.map((r, idx) => (
-                  <div key={r.id || idx} className="p-3.5 rounded-xl bg-[#16181f] border border-[#222530] flex justify-between items-center">
-                    <div>
-                      <div className="flex items-center gap-2">
+                  <div key={r.id || idx} className="p-3.5 rounded-xl bg-[#16181f] border border-[#222530] flex justify-between items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-semibold text-zinc-100">{r.nomeExibicao}</span>
                         <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 font-medium">
                           {r.categoria}
                         </span>
                       </div>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">
+                      <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
                         Detecta: <code className="text-zinc-300">&quot;{r.termo}&quot;</code> • {r.tipoLancamento === 'Padrao' ? 'Pix & Cartão' : r.tipoLancamento}
                       </p>
                     </div>
-                    <button
-                      onClick={() => onSaveRegrasLugares(regrasLugares.filter((_, i) => i !== idx))}
-                      className="p-2 rounded-lg bg-[#121318] text-zinc-400 hover:text-rose-400"
-                      title="Remover regra"
-                    >
-                      <Trash2 size={15}/>
-                    </button>
+                    <div className="flex gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditRegraId(r.id);
+                          setNovoTermo(r.termo || '');
+                          setNovoNomeExib(r.nomeExibicao || '');
+                          setNovaCatLugar(r.categoria || '');
+                          setNovoTipoLugar(r.tipoLancamento || 'Padrao');
+                          setNovaDividaLugar(r.dividaId || '');
+                        }}
+                        className="p-2 rounded-lg bg-[#121318] text-zinc-400 hover:text-emerald-400"
+                        title="Editar regra"
+                      >
+                        <Edit size={14}/>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onSaveRegrasLugares(regrasLugares.filter((_, i) => i !== idx))}
+                        className="p-2 rounded-lg bg-[#121318] text-zinc-400 hover:text-rose-400"
+                        title="Remover regra"
+                      >
+                        <Trash2 size={14}/>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -900,17 +959,26 @@ export default function SettingsModal({
           {abaAtiva === 'bancos' && (
             <div className="space-y-4">
               <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-3">
-                <span className="text-xs font-semibold text-zinc-200 block">Cadastrar Nova Conta / Cartão (Supabase)</span>
+                <span className="text-xs font-semibold text-zinc-200 block">Cadastrar Nova Conta / Cartão</span>
                 <p className="text-[11px] text-zinc-400">
-                  Cadastre o saldo real em conta e as datas do cartão. O saldo atualiza automaticamente quando você paga contas, faz Pix ou recebe receitas.
+                  Cadastre ou edite qualquer banco diretamente aqui. O saldo atualiza automaticamente quando você paga contas, faz Pix ou recebe receitas.
                 </p>
-                <input
-                  type="text"
-                  placeholder="Nome do Banco (ex: Nubank, Itaú, Inter, C6)"
-                  value={novoBancoNome}
-                  onChange={e => setNovoBancoNome(e.target.value)}
-                  className={inputCls}
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Nome do Banco (ex: Nubank, Itaú, Inter, C6)"
+                    value={novoBancoNome}
+                    onChange={e => setNovoBancoNome(e.target.value)}
+                    className={`flex-1 ${inputCls}`}
+                  />
+                  <input
+                    type="color"
+                    value={novoBancoCor}
+                    onChange={e => setNovoBancoCor(e.target.value)}
+                    className="w-11 h-11 rounded-xl bg-[#181a20] border border-[#272a34] p-1 cursor-pointer"
+                    title="Cor da instituição"
+                  />
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[11px] text-zinc-400 block mb-1">Saldo Real Atual (R$)</label>
@@ -969,7 +1037,8 @@ export default function SettingsModal({
                         dia_fechamento: Number(novoBancoFech) || 25,
                         dia_vencimento: Number(novoBancoVenc) || 10,
                         saldo_atual: parseFloat(String(novoBancoSaldo).replace(',', '.')) || 0,
-                        limite_cartao: parseFloat(String(novoBancoLimite).replace(',', '.')) || 0
+                        limite_cartao: parseFloat(String(novoBancoLimite).replace(',', '.')) || 0,
+                        cor: novoBancoCor || '#10b981'
                       });
                     } else {
                       onAddBanco([novoBancoNome.trim(), Number(novoBancoFech) || 1, Number(novoBancoVenc) || 10]);
@@ -978,9 +1047,9 @@ export default function SettingsModal({
                     setNovoBancoSaldo('');
                     setNovoBancoLimite('');
                   }}
-                  className="w-full py-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
                 >
-                  <Plus size={15}/> Salvar Conta no Supabase
+                  <Plus size={15}/> Adicionar Conta Bancária
                 </button>
               </div>
 
@@ -995,7 +1064,9 @@ export default function SettingsModal({
                   const fech = isObj ? b.dia_fechamento : b.dados[1];
                   const venc = isObj ? b.dia_vencimento : b.dados[2];
                   const saldo = isObj ? Number(b.saldo_atual || 0) : 0;
+                  const limite = isObj ? Number(b.limite_cartao || 0) : 0;
                   const cor = isObj ? (b.cor || '#10b981') : '#10b981';
+                  const editandoEste = editBancoForm?.id === id;
 
                   return (
                     <div key={id || idx} className="p-3.5 rounded-xl bg-[#16181f] border border-[#222530] space-y-2.5">
@@ -1006,7 +1077,10 @@ export default function SettingsModal({
                           </div>
                           <div>
                             <p className="text-xs font-semibold text-zinc-100">{nome}</p>
-                            <p className="text-[11px] text-zinc-400">Fecha dia {fech || '--'} • Vence dia {venc || '--'}</p>
+                            <p className="text-[11px] text-zinc-400">
+                              Fecha dia {fech || '--'} • Vence dia {venc || '--'}
+                              {limite > 0 ? ` • Lim. R$ ${limite.toLocaleString('pt-BR')}` : ''}
+                            </p>
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
@@ -1019,11 +1093,19 @@ export default function SettingsModal({
                           <button
                             type="button"
                             onClick={() => {
-                              setEditSaldoBancoId(editSaldoBancoId === id ? null : id);
-                              setEditSaldoValor(String(saldo));
+                              if (editandoEste) setEditBancoForm(null);
+                              else setEditBancoForm({
+                                id,
+                                nome,
+                                saldo_atual: String(saldo),
+                                limite_cartao: String(limite),
+                                dia_fechamento: String(fech || 25),
+                                dia_vencimento: String(venc || 10),
+                                cor
+                              });
                             }}
                             className="p-2 rounded-lg bg-[#121318] text-emerald-400 hover:bg-emerald-500/15"
-                            title="Ajustar saldo real"
+                            title="Editar conta completa"
                           >
                             <Edit size={14} />
                           </button>
@@ -1038,34 +1120,96 @@ export default function SettingsModal({
                         </div>
                       </div>
 
-                      {editSaldoBancoId === id && onAtualizarBancoConta && (
-                        <div className="flex gap-2 pt-2 border-t border-[#222530]">
-                          <input
-                            type="number"
-                            step="any"
-                            placeholder="Novo saldo real R$"
-                            value={editSaldoValor}
-                            onChange={e => setEditSaldoValor(e.target.value)}
-                            className="flex-1 bg-[#121318] border border-[#272a34] rounded-lg px-3 py-2 text-xs text-zinc-100 outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await onAtualizarBancoConta({
-                                id,
-                                nome,
-                                dia_fechamento: fech,
-                                dia_vencimento: venc,
-                                saldo_atual: parseFloat(String(editSaldoValor).replace(',', '.')) || 0,
-                                limite_cartao: isObj ? Number(b.limite_cartao || 0) : 0,
-                                cor
-                              });
-                              setEditSaldoBancoId(null);
-                            }}
-                            className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-                          >
-                            Salvar Saldo
-                          </button>
+                      {editandoEste && onAtualizarBancoConta && (
+                        <div className="space-y-2.5 pt-2.5 border-t border-[#222530]">
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={editBancoForm.nome}
+                              onChange={e => setEditBancoForm(p => ({ ...p, nome: e.target.value }))}
+                              placeholder="Nome da conta"
+                              className="flex-1 bg-[#121318] border border-[#272a34] rounded-lg px-3 py-2 text-xs text-zinc-100 outline-none"
+                            />
+                            <input
+                              type="color"
+                              value={editBancoForm.cor}
+                              onChange={e => setEditBancoForm(p => ({ ...p, cor: e.target.value }))}
+                              className="w-9 h-9 rounded-lg bg-[#121318] border border-[#272a34] p-0.5 cursor-pointer"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] text-zinc-400 block mb-0.5">Saldo Real (R$)</label>
+                              <input
+                                type="number"
+                                step="any"
+                                value={editBancoForm.saldo_atual}
+                                onChange={e => setEditBancoForm(p => ({ ...p, saldo_atual: e.target.value }))}
+                                className="w-full bg-[#121318] border border-[#272a34] rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-zinc-400 block mb-0.5">Limite Cartão (R$)</label>
+                              <input
+                                type="number"
+                                step="any"
+                                value={editBancoForm.limite_cartao}
+                                onChange={e => setEditBancoForm(p => ({ ...p, limite_cartao: e.target.value }))}
+                                className="w-full bg-[#121318] border border-[#272a34] rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] text-zinc-400 block mb-0.5">Dia Fechamento</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={31}
+                                value={editBancoForm.dia_fechamento}
+                                onChange={e => setEditBancoForm(p => ({ ...p, dia_fechamento: e.target.value }))}
+                                className="w-full bg-[#121318] border border-[#272a34] rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[10px] text-zinc-400 block mb-0.5">Dia Vencimento</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={31}
+                                value={editBancoForm.dia_vencimento}
+                                onChange={e => setEditBancoForm(p => ({ ...p, dia_vencimento: e.target.value }))}
+                                className="w-full bg-[#121318] border border-[#272a34] rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 outline-none"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditBancoForm(null)}
+                              className="flex-1 py-2 rounded-lg bg-[#121318] text-zinc-400 text-xs font-medium"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await onAtualizarBancoConta({
+                                  id: editBancoForm.id,
+                                  nome: editBancoForm.nome.trim() || nome,
+                                  dia_fechamento: Number(editBancoForm.dia_fechamento) || 25,
+                                  dia_vencimento: Number(editBancoForm.dia_vencimento) || 10,
+                                  saldo_atual: parseFloat(String(editBancoForm.saldo_atual).replace(',', '.')) || 0,
+                                  limite_cartao: parseFloat(String(editBancoForm.limite_cartao).replace(',', '.')) || 0,
+                                  cor: editBancoForm.cor || '#10b981'
+                                });
+                                setEditBancoForm(null);
+                              }}
+                              className="flex-1 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                            >
+                              Salvar Alterações
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1104,10 +1248,10 @@ export default function SettingsModal({
                 </label>
 
                 <div>
-                  <label className="text-[11px] text-zinc-400 block mb-1">Ou cole o texto da fatura (ex: 12/11 BAR DO NELSON 45,90)</label>
+                  <label className="text-[11px] text-zinc-400 block mb-1">Ou cole as linhas da fatura (ex: 12/11 RESTAURANTE 45,90)</label>
                   <textarea
                     rows={4}
-                    placeholder={"10/11 BAR DO NELSON 45,90\n11/11 OPEA SEGUROS LTDA 1500,00"}
+                    placeholder={"10/11 RESTAURANTE CENTRAL 45,90\n11/11 SUPERMERCADO 189,50"}
                     value={textoFatura}
                     onChange={e => setTextoFatura(e.target.value)}
                     className={`${inputCls} font-mono text-[11px]`}
@@ -1153,16 +1297,16 @@ export default function SettingsModal({
                   <button
                     type="button"
                     onClick={handleConfirmarImportacao}
-                    className="w-full py-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
+                    className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
                   >
-                    Importar {itensPrevia.filter(i => i.selecionado).length} Compras para a Planilha
+                    Importar {itensPrevia.filter(i => i.selecionado).length} Compras para o App
                   </button>
                 </div>
               )}
             </div>
           )}
 
-          {/* 5. ABA PUSH NATIVO & AUTOMAÇÃO (SUPABASE — SEM MACRODROID) */}
+          {/* 5. ABA PUSH NATIVO & AUTOMAÇÃO */}
           {abaAtiva === 'automacao' && (
             <div className="space-y-4">
               {/* Notificações Push Nativas no Celular via Supabase + PWA */}
@@ -1171,7 +1315,7 @@ export default function SettingsModal({
                   <div className="flex items-center gap-2">
                     <Bell size={16} className="text-emerald-400" />
                     <span className="text-xs font-semibold text-zinc-100">
-                      Notificações Push Nativas (Sem MacroDroid)
+                      Notificações Push em Tempo Real
                     </span>
                   </div>
                   <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${(pushStatus?.dispositivos_ativos || 0) > 0 ? 'bg-emerald-500/15 text-emerald-400' : 'bg-zinc-800 text-zinc-400'}`}>
@@ -1181,7 +1325,7 @@ export default function SettingsModal({
                   </span>
                 </div>
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  O servidor do <strong>Supabase</strong> dispara alertas automáticos todos os dias às <strong>09:00 e 18:00 (Brasília)</strong> direto para a barra de notificações do seu celular — mesmo com o app fechado e sem depender de MacroDroid ou Telegram.
+                  Alertas automáticos de alta prioridade todos os dias às <strong>09:00 e 18:00 (Brasília)</strong> e em novos lançamentos: aparecem em banner suspenso no topo da tela por alguns segundos e ficam salvos na central de notificações.
                 </p>
 
                 <button
@@ -1274,7 +1418,7 @@ export default function SettingsModal({
               {notificacoesLog.length > 0 && (
                 <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-2">
                   <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
-                    <Database size={13} className="text-emerald-400" /> Log Recente do Servidor Supabase
+                    <Database size={13} className="text-emerald-400" /> Log Recente do Servidor
                   </span>
                   <div className="max-h-40 overflow-y-auto space-y-1.5">
                     {notificacoesLog.slice(0, 8).map((log, i) => (
@@ -1291,18 +1435,6 @@ export default function SettingsModal({
                   </div>
                 </div>
               )}
-
-              {/* Legado opcional */}
-              <details className="bg-[#16181f] border border-[#222530] rounded-xl p-3.5 text-[11px] text-zinc-400">
-                <summary className="cursor-pointer font-semibold text-zinc-300">
-                  Webhook Legado (MacroDroid — Opcional, agora com filtro anti-spam)
-                </summary>
-                <div className="mt-2.5 space-y-2">
-                  <pre className="bg-[#121318] border border-[#1f2128] p-2 rounded-lg text-[10px] text-emerald-400 overflow-x-auto">
-{`https://appfinance.cravinhos-sp5.workers.dev/api/proxy?action=macro_compra&app={not_app_package}&titulo={not_title}&texto={notification}`}
-                  </pre>
-                </div>
-              </details>
             </div>
           )}
 

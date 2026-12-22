@@ -3,12 +3,35 @@
 @tailwind utilities;
 
 @layer base {
+  html,
   body {
-    background-color: #090a0f;
+    background-color: #06070a;
     color: #f4f4f5;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
     transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
+  button {
+    transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  button:active:not(:disabled) {
+    transform: scale(0.96);
   }
 }
 
@@ -21,23 +44,142 @@
 }
 
 /* =========================================================
+   ANIMAÇÕES NATIVAS (SPLASH, BANNER HEADS-UP, MODAIS E ABAS)
+   ========================================================= */
+@keyframes splashPulse {
+  0% {
+    opacity: 0;
+    transform: scale(0.86) translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes splashGlow {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes shimmerSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes pushBannerDrop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -28px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes modalSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes viewFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-splash-logo {
+  animation: splashPulse 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-splash-glow {
+  animation: splashGlow 2.4s ease-in-out infinite;
+}
+
+.animate-shimmer-bar {
+  animation: shimmerSlide 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-push-banner {
+  animation: pushBannerDrop 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-modal-in {
+  animation: modalSlideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-view-in {
+  animation: viewFadeIn 0.16s ease-out forwards;
+}
+
+/* Superfície Private Banking (Dark Premium) */
+.card-private {
+  background: linear-gradient(180deg, rgba(20, 22, 30, 0.96) 0%, rgba(15, 17, 24, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.card-hero-private {
+  background: radial-gradient(120% 100% at 100% 0%, rgba(16, 185, 129, 0.14) 0%, rgba(17, 19, 27, 0.98) 55%, rgba(12, 14, 20, 1) 100%);
+  border: 1px solid rgba(16, 185, 129, 0.2);
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* =========================================================
    TEMA CLARO (CLEAN PRIVATE BANKING LIGHT MODE)
    ========================================================= */
 .theme-light {
-  background-color: #f3f5f8 !important;
+  background-color: #f3f5f9 !important;
   color: #0f172a !important;
 }
 
-.theme-light .bg-\[\#090a0f\] {
-  background-color: #f3f5f8 !important;
+.theme-light .card-private {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 4px 16px -6px rgba(15, 23, 42, 0.06) !important;
 }
 
+.theme-light .card-hero-private {
+  background: linear-gradient(145deg, #ffffff 0%, #f0fdf4 100%) !important;
+  border: 1px solid rgba(16, 185, 129, 0.25) !important;
+  box-shadow: 0 12px 30px -12px rgba(15, 23, 42, 0.08) !important;
+}
+
+.theme-light .bg-\[\#06070a\],
+.theme-light .bg-\[\#090a0f\] {
+  background-color: #f3f5f9 !important;
+}
+
+.theme-light .bg-\[\#06070a\]\/90,
 .theme-light .bg-\[\#090a0f\]\/90,
 .theme-light .bg-\[\#0c0d12\]\/95 {
   background-color: rgba(255, 255, 255, 0.92) !important;
 }
 
-.theme-light .bg-\[\#121318\] {
+.theme-light .bg-\[\#121318\],
+.theme-light .bg-\[\#11131a\] {
   background-color: #ffffff !important;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
 }

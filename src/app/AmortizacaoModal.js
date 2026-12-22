@@ -163,7 +163,7 @@ export default function AmortizacaoModal({
 
   return (
     <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[320] flex items-end md:items-center justify-center p-2 md:p-4">
-      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl w-full max-w-lg max-h-[93vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl w-full max-w-lg max-h-[93vh] flex flex-col shadow-2xl overflow-hidden animate-modal-in">
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#1f2128] flex justify-between items-center bg-[#0d0e13]">
           <div className="flex items-center gap-2.5">

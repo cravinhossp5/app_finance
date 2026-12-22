@@ -203,15 +203,15 @@ export default function ComprovanteModal({
 
   return (
     <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-[315] flex items-end md:items-center justify-center p-2 md:p-4">
-      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[#121318] border border-[#1f2128] rounded-2xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-modal-in">
         <div className="px-5 py-4 border-b border-[#1f2128] flex justify-between items-center bg-[#0d0e13]">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center">
               <Camera size={18} />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-zinc-100">Captura Inteligente (Sem MacroDroid)</h3>
-              <p className="text-[11px] text-zinc-400">Print/PDF de Comprovante, E-mails do Gmail e Open Finance</p>
+              <h3 className="text-sm font-semibold text-zinc-100">Captura Inteligente</h3>
+              <p className="text-[11px] text-zinc-400">Comprovante Pix/PDF, E-mails Bancários e Open Finance</p>
             </div>
           </div>
           <button onClick={onClose} className="p-2 rounded-lg bg-[#181a20] text-zinc-400 hover:text-white">
