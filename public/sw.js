@@ -1,5 +1,5 @@
-// AppFinance Banking - Service Worker (Web Push Nativo + PWA)
-self.addEventListener('install', (event) => {
+// AppFinance Private Banking - Service Worker (Web Push Heads-Up + PWA)
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
@@ -10,9 +10,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'AppFinance Banking',
-    body: 'Você tem um novo alerta financeiro pendente.',
+    body: 'Você tem uma nova atualização financeira.',
     url: '/',
-    tag: 'appfinance-alerta'
+    tag: `appfinance-${Date.now()}`,
+    timestamp: Date.now()
   };
 
   try {
@@ -28,22 +29,44 @@ self.addEventListener('push', (event) => {
 
   const options = {
     body: payload.body,
-    icon: '/icon.png',
-    badge: '/icon.png',
-    tag: payload.tag || 'appfinance-alerta',
+    icon: '/icon-192.png',
+    badge: '/icon-badge.png',
+    tag: payload.tag || `appfinance-${Date.now()}`,
     renotify: true,
-    vibrate: [160, 80, 160],
+    silent: false,
+    requireInteraction: false,
+    timestamp: payload.timestamp || Date.now(),
+    vibrate: [180, 70, 180],
     data: {
       url: payload.url || '/',
-      tab: payload.tab || 'dashboard'
+      tab: payload.tab || 'dashboard',
+      title: payload.title || 'AppFinance Banking',
+      body: payload.body
     },
     actions: [
-      { action: 'open', title: 'Abrir AppFinance' }
+      { action: 'open', title: 'Ver no App' }
     ]
   };
 
   event.waitUntil(
-    self.registration.showNotification(payload.title || 'AppFinance Banking', options)
+    Promise.all([
+      self.registration.showNotification(payload.title || 'AppFinance Banking', options),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        clients.forEach((client) => {
+          try {
+            client.postMessage({
+              type: 'APPFINANCE_PUSH_BANNER',
+              payload: {
+                title: payload.title || 'AppFinance Banking',
+                body: payload.body,
+                url: payload.url || '/',
+                timestamp: options.timestamp
+              }
+            });
+          } catch (_) {}
+        });
+      })
+    ])
   );
 });
 

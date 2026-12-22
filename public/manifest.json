@@ -1,23 +1,54 @@
 {
-  "name": "AppFinance Banking",
+  "id": "/",
+  "name": "AppFinance Private",
   "short_name": "AppFinance",
-  "description": "Private Banking & Gestão de Patrimônio",
+  "description": "Private Banking, Patrimônio & Gestão Financeira",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#090a0f",
-  "theme_color": "#090a0f",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#06070a",
+  "theme_color": "#06070a",
   "orientation": "portrait",
+  "categories": ["finance", "productivity"],
   "icons": [
     {
-      "src": "/icon.png",
+      "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/icon.png",
+      "src": "/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ler Comprovante",
+      "short_name": "Comprovante",
+      "url": "/?share=comprovante",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Contas & Financiamentos",
+      "short_name": "Contas",
+      "url": "/?tab=contas",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Cartões de Crédito",
+      "short_name": "Cartões",
+      "url": "/?tab=cartoes",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     }
   ],
   "share_target": {
