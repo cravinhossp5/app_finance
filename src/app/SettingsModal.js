@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   X, Sun, Moon, ShieldCheck, CreditCard, Upload, Cpu, Download, Plus, Trash2,
   CheckCircle, Copy, Send, Smartphone, Sparkles, Lock, User, Target, Bookmark, Building2, Edit,
-  Bell, Camera, Wallet, Database
+  Bell, Camera, Wallet, Database, RefreshCw, AlertTriangle, Clock, ChevronDown, ChevronUp
 } from 'lucide-react';
 
 // =========================================================
@@ -548,6 +548,7 @@ export default function SettingsModal({
   notificacoesLog = [],
   onAtivarWebPush,
   onTestarWebPush,
+  onTestarPushSegundoPlano,
   onDispararAlertasPush,
   onAbrirComprovante,
   onImportarLoteCartao,
@@ -585,6 +586,47 @@ export default function SettingsModal({
   const [novoBancoCor, setNovoBancoCor] = useState('#10b981');
   const [editBancoForm, setEditBancoForm] = useState(null);
   const [pushLoading, setPushLoading] = useState(false);
+  const [bgCountdown, setBgCountdown] = useState(0);
+  const [mostrarGuiaAndroid, setMostrarGuiaAndroid] = useState(true);
+  const [diagPush, setDiagPush] = useState({
+    perm: 'checking',
+    swAtivo: false,
+    localSub: false,
+    standalone: false
+  });
+
+  const atualizarDiagPush = async () => {
+    if (typeof window === 'undefined') return;
+    const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      Boolean(window.navigator?.standalone);
+    let swAtivo = false;
+    let localSub = false;
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration('/sw.js') || await navigator.serviceWorker.getRegistration();
+        swAtivo = Boolean(reg?.active);
+        if (reg?.pushManager) {
+          const sub = await reg.pushManager.getSubscription();
+          localSub = Boolean(sub);
+        }
+      }
+    } catch (_) {}
+    setDiagPush({ perm, swAtivo, localSub, standalone });
+  };
+
+  useEffect(() => {
+    if (abaAtiva === 'automacao') {
+      atualizarDiagPush();
+    }
+  }, [abaAtiva, pushStatus]);
+
+  useEffect(() => {
+    if (bgCountdown <= 0) return;
+    const t = setTimeout(() => setBgCountdown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [bgCountdown]);
 
   // Estados do Importador de Faturas
   const [textoFatura, setTextoFatura] = useState('');
@@ -766,6 +808,7 @@ export default function SettingsModal({
                       className={inputCls}
                     >
                       <option value="dashboard">Início (Resumo)</option>
+                      <option value="orcamento">Orçamento (Divisão da Renda)</option>
                       <option value="contas">Contas Fixas & Imóvel</option>
                       <option value="cartoes">Cartões de Crédito</option>
                       <option value="patrimonio">Investimentos</option>
@@ -1315,7 +1358,7 @@ export default function SettingsModal({
                   <div className="flex items-center gap-2">
                     <Bell size={16} className="text-emerald-400" />
                     <span className="text-xs font-semibold text-zinc-100">
-                      Notificações Push em Tempo Real
+                      Notificações Push em Segundo Plano
                     </span>
                   </div>
                   <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${(pushStatus?.dispositivos_ativos || 0) > 0 ? 'bg-emerald-500/15 text-emerald-400' : 'bg-zinc-800 text-zinc-400'}`}>
@@ -1325,8 +1368,38 @@ export default function SettingsModal({
                   </span>
                 </div>
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
-                  Alertas automáticos de alta prioridade todos os dias às <strong>09:00 e 18:00 (Brasília)</strong> e em novos lançamentos: aparecem em banner suspenso no topo da tela por alguns segundos e ficam salvos na central de notificações.
+                  Alertas automáticos de alta prioridade todos os dias às <strong>09:00 e 18:00 (Brasília)</strong>, alertas de teto do Orçamento e confirmações de captura — projetados para chegar mesmo com o app fechado.
                 </p>
+
+                {/* Diagnóstico ao Vivo deste Aparelho */}
+                <div className="grid grid-cols-2 gap-1.5 bg-[#121318] border border-[#222530] rounded-xl p-2.5 text-[10px]">
+                  <div className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-[#16181f]">
+                    <span className="text-zinc-400">Permissão</span>
+                    <span className={`font-semibold ${diagPush.perm === 'granted' ? 'text-emerald-400' : (diagPush.perm === 'denied' ? 'text-rose-400' : 'text-amber-400')}`}>
+                      {diagPush.perm === 'granted' ? 'Autorizada' : (diagPush.perm === 'denied' ? 'Bloqueada' : 'Pendente')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-[#16181f]">
+                    <span className="text-zinc-400">Motor SW</span>
+                    <span className={`font-semibold ${diagPush.swAtivo ? 'text-emerald-400' : 'text-amber-400'}`}>
+                      {diagPush.swAtivo ? 'Ativo (v4)' : 'Atualizar'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-[#16181f]">
+                    <span className="text-zinc-400">Neste aparelho</span>
+                    <span className={`font-semibold ${diagPush.localSub ? 'text-emerald-400' : 'text-amber-400'}`}>
+                      {diagPush.localSub ? 'Inscrito' : 'Não inscrito'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between px-1.5 py-1 rounded-lg bg-[#16181f]">
+                    <span className="text-zinc-400">Último envio</span>
+                    <span className="font-semibold text-zinc-200 tabular-nums">
+                      {pushStatus?.dispositivos?.[0]?.ultimo_envio_em
+                        ? new Date(pushStatus.dispositivos[0].ultimo_envio_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                        : '—'}
+                    </span>
+                  </div>
+                </div>
 
                 <button
                   type="button"
@@ -1334,13 +1407,45 @@ export default function SettingsModal({
                   onClick={async () => {
                     if (!onAtivarWebPush) return;
                     setPushLoading(true);
-                    try { await onAtivarWebPush(); } finally { setPushLoading(false); }
+                    try {
+                      await onAtivarWebPush(diagPush.localSub);
+                      await atualizarDiagPush();
+                    } finally {
+                      setPushLoading(false);
+                    }
                   }}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-2"
                 >
-                  <Bell size={15} />
-                  {pushLoading ? 'Registrando aparelho...' : 'Ativar Notificações Push Neste Aparelho'}
+                  {diagPush.localSub ? <RefreshCw size={14} /> : <Bell size={15} />}
+                  {pushLoading
+                    ? 'Sincronizando inscrição...'
+                    : diagPush.localSub
+                      ? 'Renovar Inscrição Push (Atualizar Motor)'
+                      : 'Ativar Notificações Push Neste Aparelho'}
                 </button>
+
+                {/* Botão Especial: Teste Real com App Fechado (10s) */}
+                {onTestarPushSegundoPlano && (
+                  <button
+                    type="button"
+                    disabled={pushLoading || bgCountdown > 0}
+                    onClick={async () => {
+                      setPushLoading(true);
+                      try {
+                        const ok = await onTestarPushSegundoPlano();
+                        if (ok) setBgCountdown(10);
+                      } finally {
+                        setPushLoading(false);
+                      }
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/20 border border-amber-500/35 disabled:opacity-70 text-amber-300 text-[11px] font-semibold flex items-center justify-center gap-2"
+                  >
+                    <Clock size={14} />
+                    {bgCountdown > 0
+                      ? `Feche o app ou bloqueie a tela! Chegando em ${bgCountdown}s...`
+                      : 'Testar Push com App Fechado (Dispara em 10s)'}
+                  </button>
+                )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -1353,7 +1458,7 @@ export default function SettingsModal({
                     }}
                     className="py-2.5 rounded-xl bg-[#121318] border border-[#272a34] hover:border-emerald-500/40 text-zinc-200 text-[11px] font-semibold"
                   >
-                    Enviar Push de Teste
+                    Push Imediato
                   </button>
                   <button
                     type="button"
@@ -1365,8 +1470,42 @@ export default function SettingsModal({
                     }}
                     className="py-2.5 rounded-xl bg-[#121318] border border-[#272a34] hover:border-emerald-500/40 text-emerald-400 text-[11px] font-semibold"
                   >
-                    Checar Vencimentos Agora
+                    Checar Vencimentos
                   </button>
+                </div>
+
+                {/* Checklist Android / Xiaomi HyperOS para Segundo Plano */}
+                <div className="bg-[#121318] border border-[#222530] rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setMostrarGuiaAndroid((v) => !v)}
+                    className="w-full px-3 py-2.5 flex items-center justify-between text-left"
+                  >
+                    <span className="text-[11px] font-semibold text-amber-400 flex items-center gap-1.5">
+                      <AlertTriangle size={13} /> Só chega quando abre o app? Ajuste no Android / Xiaomi
+                    </span>
+                    {mostrarGuiaAndroid ? <ChevronUp size={14} className="text-zinc-500" /> : <ChevronDown size={14} className="text-zinc-500" />}
+                  </button>
+                  {mostrarGuiaAndroid && (
+                    <div className="px-3 pb-3 space-y-2 text-[10.5px] text-zinc-300 leading-relaxed border-t border-[#1f2128] pt-2.5">
+                      <p className="text-zinc-400">
+                        Celulares Xiaomi (HyperOS/MIUI) e Samsung congelam o Chrome em segundo plano por padrão e seguram os alertas até você abrir o app. Ajuste estes 2 itens:
+                      </p>
+                      <div className="space-y-1.5">
+                        <p>
+                          <strong className="text-emerald-400">1. Liberar Bateria (obrigatório):</strong>{' '}
+                          Configurações → Apps → <strong>Chrome</strong> (e <strong>AppFinance</strong>, se aparecer) → <strong>Energia / Economia de bateria</strong> → selecione <strong>Sem restrições</strong>.
+                        </p>
+                        <p>
+                          <strong className="text-emerald-400">2. Banner flutuante no topo:</strong>{' '}
+                          Apps → <strong>Chrome</strong> → <strong>Notificações</strong> → ative <strong>Notificações flutuantes</strong>. Depois entre em <em>Sites → appfinance.cravinhos-sp5.workers.dev</em> e ative <strong>Som</strong> e <strong>Pop-up na tela</strong>.
+                        </p>
+                        <p className="text-zinc-400">
+                          3. Toque em <strong>Renovar Inscrição Push</strong> acima, clique em <strong>Testar Push com App Fechado (10s)</strong> e bloqueie a tela para validar na hora.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
