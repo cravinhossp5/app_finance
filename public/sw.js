@@ -1,10 +1,18 @@
-// AppFinance Private Banking - Service Worker (Web Push Heads-Up + PWA)
+// AppFinance Private Banking - Service Worker v4 (Background Web Push Heads-Up + PWA)
+const SW_VERSION = 'v4-headsup';
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('push', (event) => {
@@ -36,37 +44,68 @@ self.addEventListener('push', (event) => {
     silent: false,
     requireInteraction: false,
     timestamp: payload.timestamp || Date.now(),
-    vibrate: [180, 70, 180],
+    vibrate: [200, 80, 200],
     data: {
       url: payload.url || '/',
       tab: payload.tab || 'dashboard',
       title: payload.title || 'AppFinance Banking',
-      body: payload.body
+      body: payload.body,
+      swVersion: SW_VERSION
     },
     actions: [
-      { action: 'open', title: 'Ver no App' }
+      { action: 'open', title: 'Abrir App' }
     ]
   };
 
+  // Exibe a notificação nativa do sistema PRIMEIRO (garante entrega com o app fechado)
   event.waitUntil(
-    Promise.all([
-      self.registration.showNotification(payload.title || 'AppFinance Banking', options),
-      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-        clients.forEach((client) => {
-          try {
-            client.postMessage({
-              type: 'APPFINANCE_PUSH_BANNER',
-              payload: {
-                title: payload.title || 'AppFinance Banking',
-                body: payload.body,
-                url: payload.url || '/',
-                timestamp: options.timestamp
-              }
+    self.registration
+      .showNotification(payload.title || 'AppFinance Banking', options)
+      .then(() =>
+        self.clients
+          .matchAll({ type: 'window', includeUncontrolled: true })
+          .then((clients) => {
+            clients.forEach((client) => {
+              try {
+                client.postMessage({
+                  type: 'APPFINANCE_PUSH_BANNER',
+                  payload: {
+                    title: payload.title || 'AppFinance Banking',
+                    body: payload.body,
+                    url: payload.url || '/',
+                    timestamp: options.timestamp
+                  }
+                });
+              } catch (_) {}
             });
-          } catch (_) {}
+          })
+          .catch(() => {})
+      )
+  );
+});
+
+// Se o navegador/FCM rotacionar o token em segundo plano, renova automaticamente
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const key = event.oldSubscription?.options?.applicationServerKey;
+        if (!key) return;
+        const newSub = await self.registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: key
         });
-      })
-    ])
+        await fetch('/api/proxy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'push_subscribe',
+            subscription: newSub.toJSON(),
+            deviceLabel: 'Android • Auto-Renovado'
+          })
+        });
+      } catch (_) {}
+    })()
   );
 });
 
