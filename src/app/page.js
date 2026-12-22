@@ -7,9 +7,12 @@ import {
   Building2, Wallet, Coins, Briefcase, CalendarClock, Banknote, PieChart,
   ArrowLeft, Edit, Trash2, RotateCcw, FastForward, Info, History, Activity, EyeOff, Eye,
   MessageCircle, Bookmark, CheckCheck, Bell, Lock, Unlock, Search, Copy, Target,
-  ArrowUpRight, ArrowDownRight, Plus, Send, ShieldCheck, Calendar, Settings, Sun, Moon
+  ArrowUpRight, ArrowDownRight, Plus, Send, ShieldCheck, Calendar, Settings, Sun, Moon,
+  Zap, Camera, Database, Sparkles
 } from 'lucide-react';
 import SettingsModal, { detectarCategoriaAuto, aplicarRegraLugarNoTexto, RegraLugarRapidaModal, DividaFuturaModal } from './SettingsModal';
+import AmortizacaoModal from './AmortizacaoModal';
+import ComprovanteModal from './ComprovanteModal';
 
 // ==========================================
 // UTILITÁRIOS FINANCEIROS E DATAS
@@ -71,8 +74,20 @@ const getDescricaoAparte = (item) => {
 // Classificadores de Contas Fixas, Imóvel (Juros de Obra / Parcela) e Pix vs. Cartão de Crédito (bdLancamentos)
 const TIPOS_CONTA_DIRETA = [
   'CONTA FIXA', 'JUROS DE OBRA', 'PARCELA IMÓVEL', 'PARCELA IMOVEL',
-  'CONDOMÍNIO / TAXA', 'CONDOMINIO / TAXA', 'PIX / DÉBITO', 'PIX / DEBITO', 'BOLETO'
+  'CONDOMÍNIO / TAXA', 'CONDOMINIO / TAXA', 'PIX / DÉBITO', 'PIX / DEBITO', 'BOLETO',
+  'AMORTIZAÇÃO', 'AMORTIZACAO'
 ];
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
 
 const isContaOuImovel = (item) => {
   const tipo = safeString(item?.dados?.[6]).toUpperCase();
@@ -235,12 +250,20 @@ export default function Dashboard() {
     abaInicial: 'dashboard'
   });
 
-  // Estados de Lugares Pré-Definidos (Regras Automáticas) e Dívidas Futuras / Contrato do Apartamento
+  // Estados de Lugares Pré-Definidos (Regras Automáticas), Dívidas Futuras, Amortização, Push & Comprovantes
   const [regrasLugares, setRegrasLugares] = useState([]);
   const [dividasFuturas, setDividasFuturas] = useState([]);
+  const [bancosContas, setBancosContas] = useState([]);
+  const [amortizacoesHistorico, setAmortizacoesHistorico] = useState([]);
+  const [notificacoesLog, setNotificacoesLog] = useState([]);
+  const [pushStatus, setPushStatus] = useState({});
+  const [dbEngine, setDbEngine] = useState('supabase');
   const [regraModalItem, setRegraModalItem] = useState(null);
   const [dividaModalItem, setDividaModalItem] = useState(null);
   const [isDividaModalOpen, setIsDividaModalOpen] = useState(false);
+  const [amortizarContrato, setAmortizarContrato] = useState(null);
+  const [isComprovanteOpen, setIsComprovanteOpen] = useState(false);
+  const [comprovanteTextoInicial, setComprovanteTextoInicial] = useState('');
 
   const meses = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
   const mesesCurtos = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
@@ -296,6 +319,21 @@ export default function Dashboard() {
       if (rawDividas) {
         const parsedDividas = JSON.parse(rawDividas);
         if (Array.isArray(parsedDividas)) setDividasFuturas(parsedDividas);
+      }
+      // Deep-link de Web Push (?tab=contas) e Share Target (?share=comprovante)
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      if (tabParam && ['dashboard', 'contas', 'cartoes', 'patrimonio', 'devedores'].includes(tabParam)) {
+        setActiveTab(tabParam);
+      }
+      if (params.get('share') === 'comprovante') {
+        const txtShare = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean).join('\n');
+        if (txtShare) setComprovanteTextoInicial(txtShare);
+        setIsComprovanteOpen(true);
+      }
+      // Registra Service Worker do PWA para Web Push nativo
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
       }
     } catch (_) {}
   }, []);
@@ -371,6 +409,7 @@ export default function Dashboard() {
 
       if (resUnificada?.success && resUnificada.data) {
         const d = resUnificada.data;
+        setDbEngine(resUnificada.db_engine || 'supabase');
         setAtivosVariaveis(d.DB_Investimentos_Variaveis || []);
         setAtivosFixos(d.DB_Investimentos_Fixos || []);
         setGastosCartao(d.bdLancamentos || []);
@@ -378,6 +417,10 @@ export default function Dashboard() {
         setSalarios(d.bdRendas || []);
         setHistoricoOrdens(d.DB_Historico_Ordens || []);
         processarBancos(d.meus_bancos || []);
+        if (Array.isArray(d.bancos_contas)) setBancosContas(d.bancos_contas);
+        if (Array.isArray(d.amortizacoes_historico)) setAmortizacoesHistorico(d.amortizacoes_historico);
+        if (Array.isArray(d.notificacoes_log)) setNotificacoesLog(d.notificacoes_log);
+        if (d.push_status && typeof d.push_status === 'object') setPushStatus(d.push_status);
         if (Array.isArray(d.regras_lugares)) {
           const limpas = d.regras_lugares.filter(r => !['default_opea', 'default_nelson', 'regra_opea', 'regra_nelson'].includes(r?.id));
           setRegrasLugares(limpas);
@@ -438,7 +481,7 @@ export default function Dashboard() {
 
     gastosCartao.forEach(item => {
       const status = safeString(item.dados[11]).toUpperCase();
-      if (status === 'PAGO') return;
+      if (status === 'PAGO' || status === 'ADIANTADO') return;
       const venc = parseDataBR(item.dados[5]);
       const valor = parseCurrency(item.dados[7]);
       if (!venc || valor <= 0) return;
@@ -625,7 +668,7 @@ export default function Dashboard() {
     }
   };
 
-  const handleGravarLote = async (payloads, aba, msgSucesso = '') => {
+  const handleGravarLote = async (payloads, aba, msgSucesso = '', extraBody = {}) => {
     setIsModalOpen(false);
     setEditItem(null);
     setCustomDialog(null);
@@ -636,7 +679,7 @@ export default function Dashboard() {
       const res = await fetch('/api/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'adicionar_lote', aba, payloads })
+        body: JSON.stringify({ action: 'adicionar_lote', aba, payloads, ...extraBody })
       });
       const json = await res.json();
       if (!json.success) {
@@ -910,7 +953,8 @@ export default function Dashboard() {
       let compromissos = 0;
       gastosCartao.forEach(g => {
         const d = parseDataBR(g.dados[5]);
-        if (d && d.getMonth() === m && d.getFullYear() === a && safeString(g.dados[11]).toUpperCase() !== 'PAGO') {
+        const st = safeString(g.dados[11]).toUpperCase();
+        if (d && d.getMonth() === m && d.getFullYear() === a && st !== 'PAGO' && st !== 'ADIANTADO') {
           compromissos += parseCurrency(g.dados[7]);
         }
       });
@@ -1196,6 +1240,189 @@ export default function Dashboard() {
     }
   };
 
+  // ==========================================
+  // HANDLERS SUPABASE: WEB PUSH, AMORTIZAÇÃO, SALDO REAL, GMAIL & OPEN FINANCE
+  // ==========================================
+  const handleAtivarWebPush = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+      showToast('Este navegador não suporta Web Push. Instale o App na Tela Inicial (Chrome/Safari).', 'error');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        showToast('Permissão de notificação negada no aparelho.', 'error');
+        return;
+      }
+      const vapidKey = pushStatus?.vapid_public_key;
+      if (!vapidKey) {
+        showToast('Chave VAPID ainda não carregada. Atualize a página e tente novamente.', 'error');
+        return;
+      }
+      await navigator.serviceWorker.register('/sw.js');
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey)
+        });
+      }
+      const ua = navigator.userAgent || '';
+      const deviceLabel = /Android/i.test(ua)
+        ? 'Android • PWA'
+        : /iPhone|iPad/i.test(ua)
+          ? 'iPhone • PWA'
+          : /Windows/i.test(ua)
+            ? 'Windows • Navegador'
+            : 'Dispositivo Web';
+
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'push_subscribe',
+          subscription: sub.toJSON(),
+          deviceLabel
+        })
+      });
+      const json = await res.json();
+      if (json.success) {
+        showToast('Notificações Push nativas ativadas neste aparelho!');
+        fetchDados(true);
+      } else {
+        showToast(json.error || 'Erro ao registrar Push no servidor.', 'error');
+      }
+    } catch (err) {
+      showToast(`Erro ao ativar Push: ${err?.message || 'verifique permissões'}`, 'error');
+    }
+  };
+
+  const handleTestarWebPush = async () => {
+    showToast('Enviando notificação Push de teste...');
+    try {
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'push_test' })
+      });
+      const json = await res.json();
+      if (json.success && json.sent > 0) {
+        showToast(`Push entregue para ${json.sent} aparelho(s)!`);
+        fetchDados(true);
+      } else {
+        showToast('Nenhum aparelho inscrito ainda. Clique em "Ativar Notificações Push" primeiro.', 'error');
+      }
+    } catch (_) {
+      showToast('Falha ao enviar Push de teste.', 'error');
+    }
+  };
+
+  const handleDispararAlertasPush = async () => {
+    showToast('Verificando vencimentos no servidor...');
+    try {
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'push_disparar_alertas' })
+      });
+      const json = await res.json();
+      if (json.success) {
+        showToast(json.sent > 0 ? `Alerta enviado (${json.alertas?.length || 1} pendências)!` : (json.message || 'Sem vencimentos hoje!'));
+        fetchDados(true);
+      } else {
+        showToast(json.error || 'Erro ao disparar alertas.', 'error');
+      }
+    } catch (_) {
+      showToast('Falha ao disparar alertas no servidor.', 'error');
+    }
+  };
+
+  const handleAtualizarBancoConta = async (bancoObj) => {
+    setSyncStatus('syncing');
+    try {
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'atualizar_banco_conta', banco: bancoObj })
+      });
+      const json = await res.json();
+      if (json.success) {
+        showToast(`Saldo de ${bancoObj.nome} atualizado!`);
+        setSyncStatus('synced');
+        fetchDados(true);
+      } else {
+        throw new Error(json.error || 'Falha ao salvar saldo');
+      }
+    } catch (_) {
+      setSyncStatus('error');
+      showToast('Erro ao atualizar saldo da conta.', 'error');
+    }
+  };
+
+  const handleConfirmarAmortizacao = async (amortizacaoPayload) => {
+    setSyncStatus('syncing');
+    try {
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'registrar_amortizacao', amortizacao: amortizacaoPayload })
+      });
+      const json = await res.json();
+      if (json.success) {
+        setAmortizarContrato(null);
+        setSyncStatus('synced');
+        showToast(json.resumo || 'Adiantamento registrado com economia de juros!');
+        fetchDados(true);
+      } else {
+        throw new Error(json.error || 'Erro ao registrar amortização');
+      }
+    } catch (err) {
+      setSyncStatus('error');
+      showToast(err?.message || 'Erro ao registrar adiantamento.', 'error');
+    }
+  };
+
+  const handleSyncGmailManual = async () => {
+    showToast('Buscando e-mails bancários no Gmail...');
+    try {
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'sync_gmail_now' })
+      });
+      const json = await res.json();
+      if (json.success) {
+        showToast(json.resumo || `${json.capturados || 0} lançamento(s) capturado(s) do Gmail!`);
+        fetchDados(true);
+      } else {
+        showToast(json.message || 'Configure o gatilho GmailSync.gs para sincronizar e-mails.', 'error');
+      }
+    } catch (_) {
+      showToast('Erro ao sincronizar Gmail.', 'error');
+    }
+  };
+
+  const handleSyncOpenFinance = async ({ clientId, clientSecret, itemId }) => {
+    showToast('Sincronizando contas via Open Finance...');
+    try {
+      const res = await fetch('/api/proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'open_finance_sync', clientId, clientSecret, itemId })
+      });
+      const json = await res.json();
+      if (json.success) {
+        showToast(json.resumo || 'Contas e extratos sincronizados!');
+        fetchDados(true);
+      } else {
+        showToast(json.error || 'Credenciais Open Finance inválidas.', 'error');
+      }
+    } catch (_) {
+      showToast('Erro na conexão Open Finance.', 'error');
+    }
+  };
+
   return (
     <main className={`min-h-screen bg-[#090a0f] text-zinc-100 pb-24 font-sans relative ${theme === 'light' ? 'theme-light' : ''}`}>
       {/* Toast Notification Bancário */}
@@ -1271,10 +1498,12 @@ export default function Dashboard() {
             setIsLocked(true);
           }}
           bancosRows={bancosRows}
+          bancosContas={bancosContas}
           meusBancos={meusBancos}
           onAddBanco={async (payloadBanco) => {
             await handleGravarDados(payloadBanco, 'meus_bancos');
           }}
+          onAtualizarBancoConta={handleAtualizarBancoConta}
           onDeleteBanco={async (linhaBanco) => {
             await handleExcluir(linhaBanco, 'meus_bancos');
           }}
@@ -1287,7 +1516,50 @@ export default function Dashboard() {
           onExportBackup={handleExportBackup}
           regrasLugares={regrasLugares}
           dividasFuturas={dividasFuturas}
+          pushStatus={pushStatus}
+          notificacoesLog={notificacoesLog}
+          onAtivarWebPush={handleAtivarWebPush}
+          onTestarWebPush={handleTestarWebPush}
+          onDispararAlertasPush={handleDispararAlertasPush}
+          onAbrirComprovante={() => {
+            setIsSettingsOpen(false);
+            setIsComprovanteOpen(true);
+          }}
           onSaveRegrasLugares={(novasRegras) => handleSalvarConfigAutomacao(novasRegras, dividasFuturas)}
+          showToast={showToast}
+        />
+      )}
+
+      {/* Modal: Adiantamento de Parcelas & Amortização Extraordinária */}
+      {amortizarContrato && (
+        <AmortizacaoModal
+          contrato={amortizarContrato.contrato}
+          parcelasPendentes={amortizarContrato.parcelasPendentes}
+          cdiMensal={cdiMensal}
+          bancos={bancosContas.length > 0 ? bancosContas : meusBancos}
+          onClose={() => setAmortizarContrato(null)}
+          onConfirmarAmortizacao={handleConfirmarAmortizacao}
+        />
+      )}
+
+      {/* Modal: Captura Inteligente (Comprovante Print/PDF, Gmail Sync & Open Finance) */}
+      {isComprovanteOpen && (
+        <ComprovanteModal
+          onClose={() => { setIsComprovanteOpen(false); setComprovanteTextoInicial(''); }}
+          bancos={bancosContas.length > 0 ? bancosContas : meusBancos}
+          regrasLugares={regrasLugares}
+          textoInicial={comprovanteTextoInicial}
+          onConfirmarLancamento={async (payload) => {
+            await handleGravarDados(payload, 'bdLancamentos');
+          }}
+          onSaveRegraRapida={async (novaRegra) => {
+            const listaSemDuplicata = regrasLugares.filter(
+              r => String(r.termo || '').toLowerCase() !== novaRegra.termo.toLowerCase()
+            );
+            await handleSalvarConfigAutomacao([novaRegra, ...listaSemDuplicata], dividasFuturas, `Regra "${novaRegra.termo}" salva!`);
+          }}
+          onSyncGmailManual={handleSyncGmailManual}
+          onSyncOpenFinance={handleSyncOpenFinance}
           showToast={showToast}
         />
       )}
@@ -1370,7 +1642,12 @@ export default function Dashboard() {
                   vMesBR
                 ]);
               }
-              await handleGravarLote(lotes, 'bdLancamentos', `${lotes.length} parcelas futuras agendadas na planilha!`);
+              await handleGravarLote(
+                lotes,
+                'bdLancamentos',
+                `${lotes.length} parcelas futuras agendadas no Supabase!`,
+                { divida_id: payloadDivida.id }
+              );
             }
           }}
         />
@@ -1380,6 +1657,8 @@ export default function Dashboard() {
       {isNotifOpen && (
         <NotificationsDrawer
           notificacoes={listaNotificacoes}
+          notificacoesLog={notificacoesLog}
+          pushStatus={pushStatus}
           hideValues={hideValues}
           onClose={() => setIsNotifOpen(false)}
           onNavigate={(notif) => {
@@ -1391,7 +1670,9 @@ export default function Dashboard() {
             setActiveTab(notif.acaoTab);
             if (notif.cliente) setClienteAtivo(notif.cliente);
           }}
-          onDispararTelegram={handleDispararTelegram}
+          onAtivarWebPush={handleAtivarWebPush}
+          onTestarWebPush={handleTestarWebPush}
+          onDispararAlertasPush={handleDispararAlertasPush}
           showToast={showToast}
         />
       )}
@@ -1448,7 +1729,9 @@ export default function Dashboard() {
               </div>
               <div className="flex items-center gap-1.5">
                 <span className={`w-1.5 h-1.5 rounded-full ${syncStatus === 'syncing' ? 'bg-amber-400 animate-ping' : (syncStatus === 'error' ? 'bg-rose-500' : 'bg-emerald-500')}`} />
-                <span className="text-[10px] text-zinc-500">{syncStatus === 'syncing' ? 'Sincronizando...' : 'Conta sincronizada'}</span>
+                <span className="text-[10px] text-zinc-500">
+                  {syncStatus === 'syncing' ? 'Sincronizando...' : (dbEngine === 'supabase' ? 'Supabase • Sincronizado' : 'Conta sincronizada')}
+                </span>
               </div>
             </div>
           </div>
@@ -1532,6 +1815,12 @@ export default function Dashboard() {
         {activeTab === 'dashboard' && (
           <ResumoView
             dadosCaixa={dadosCaixa}
+            bancosContas={bancosContas}
+            onAtualizarBancoConta={handleAtualizarBancoConta}
+            onAbrirGerenciarBancos={() => {
+              setSettingsTabInicial('bancos');
+              setIsSettingsOpen(true);
+            }}
             patrimonioGlobal={patrimonioGlobal}
             totalInvestido={totalInvestido}
             totalRecebiveisRua={totalRecebiveisRua}
@@ -1543,7 +1832,8 @@ export default function Dashboard() {
             notificacoesUrgentes={listaNotificacoes.slice(0, 3)}
             onAbrirNotificacoes={() => setIsNotifOpen(true)}
             onAtalho={(acao) => {
-              if (acao === 'conta_fixa') abrirNovaContaFixa('Conta Fixa');
+              if (acao === 'comprovante') setIsComprovanteOpen(true);
+              else if (acao === 'conta_fixa') abrirNovaContaFixa('Conta Fixa');
               else if (acao === 'juros_obra') abrirNovaContaFixa('Juros de Obra');
               else if (acao === 'divida_aparte') abrirNovaDividaAparte('');
               else {
@@ -1566,15 +1856,20 @@ export default function Dashboard() {
           <ContasFixasView
             todosLancamentos={gastosCartao}
             contasDoMes={contasFixasDoMes}
+            amortizacoesHistorico={amortizacoesHistorico}
             mesNome={meses[mesAtual]}
             hideValues={hideValues}
             onNovaConta={(subtipo) => abrirNovaContaFixa(subtipo)}
+            onAbrirComprovante={() => setIsComprovanteOpen(true)}
             onReplicarMesAnterior={() => handleReplicarFixosMesAnterior(true)}
             onEdit={i => abrirEdicao(i, 'conta_fixa')}
             onDelete={l => setCustomDialog({ type: 'delete', aba: 'bdLancamentos', linha: l, message: 'Esta conta será removida permanentemente.' })}
             onStatusChange={(i, s) => handleGravarDados([i.dados[5], i.dados[6], i.dados[7], i.dados[8], i.dados[9], i.dados[10], s, i.dados[12]], 'bdLancamentos', i.linha)}
             dividasFuturas={dividasFuturas}
             regrasLugares={regrasLugares}
+            onAbrirAmortizacao={(contrato, parcelasPendentes) => {
+              setAmortizarContrato({ contrato, parcelasPendentes });
+            }}
             onNovaDividaFutura={(presetImovel = false) => {
               setDividaModalItem(
                 presetImovel
@@ -1675,11 +1970,18 @@ export default function Dashboard() {
         {activeTab === 'cartoes' && (
           <CartoesView
             items={cartoesCreditoDoMes}
+            todosLancamentos={gastosCartao}
+            mesAtual={mesAtual}
+            anoAtual={anoAtual}
             rendaMes={dadosCaixa.renda}
             tetoCartao={appSettings.tetoCartao}
             hideValues={hideValues}
             onNovoGastoCartao={() => { setEditItem(null); setModalType('cartao'); setIsModalOpen(true); }}
-            onAbrirImportador={() => setIsSettingsOpen(true)}
+            onAbrirComprovante={() => setIsComprovanteOpen(true)}
+            onAbrirImportador={() => {
+              setSettingsTabInicial('importar');
+              setIsSettingsOpen(true);
+            }}
             onReplicarFixosCartao={() => handleReplicarFixosMesAnterior(false)}
             onEdit={i => abrirEdicao(i, 'cartao')}
             onDelete={l => setCustomDialog({ type: 'delete', aba: 'bdLancamentos', linha: l, message: 'A despesa será removida da fatura.' })}
@@ -1728,6 +2030,10 @@ export default function Dashboard() {
           cdiMensal={cdiMensal}
           setCustomDialog={setCustomDialog}
           regrasLugares={regrasLugares}
+          onAbrirComprovante={() => {
+            setIsModalOpen(false);
+            setIsComprovanteOpen(true);
+          }}
           onSaveRegraRapida={async (novaRegra) => {
             const listaSemDuplicata = regrasLugares.filter(
               r => String(r.termo || '').toLowerCase() !== novaRegra.termo.toLowerCase()
@@ -1744,10 +2050,20 @@ export default function Dashboard() {
 // 1. ABA INÍCIO (RESUMO & PATRIMÔNIO GLOBAL)
 // ==========================================
 function ResumoView({
-  dadosCaixa, patrimonioGlobal, totalInvestido, totalRecebiveisRua,
+  dadosCaixa, bancosContas = [], onAtualizarBancoConta, onAbrirGerenciarBancos,
+  patrimonioGlobal, totalInvestido, totalRecebiveisRua,
   metaPatrimonio, onEditarMeta, projecaoFutura, historico6Meses = [], resumoAnoAcumulado,
   notificacoesUrgentes, onAbrirNotificacoes, onAtalho, salarios, hist, mes, ano, hideValues, onEdit, onDelete
 }) {
+  const [editSaldoId, setEditSaldoId] = useState(null);
+  const [editSaldoVal, setEditSaldoVal] = useState('');
+
+  const saldoTotalBancos = useMemo(() => {
+    return (bancosContas || [])
+      .filter(b => b.incluir_no_saldo_total !== false)
+      .reduce((acc, b) => acc + Number(b.saldo_atual || 0), 0);
+  }, [bancosContas]);
+
   const filtrados = salarios.filter(s => {
     const d = parseDataBR(s.dados[5]);
     return d && d.getMonth() === mes && d.getFullYear() === ano;
@@ -1842,6 +2158,7 @@ function ResumoView({
 
       {/* Carrossel Horizontal de Ações Rápidas (Estilo Banco Digital) */}
       <div className="flex gap-2.5 overflow-x-auto no-scrollbar py-1">
+        <QuickBankAction icon={<Camera size={18} className="text-emerald-400"/>} label="Comprovante" onClick={() => onAtalho('comprovante')} />
         <QuickBankAction icon={<Building2 size={18}/>} label="Conta Fixa" onClick={() => onAtalho('conta_fixa')} />
         <QuickBankAction icon={<Landmark size={18}/>} label="Juros Obra" onClick={() => onAtalho('juros_obra')} />
         <QuickBankAction icon={<CreditCard size={18}/>} label="Cartão" onClick={() => onAtalho('cartao')} />
@@ -1850,6 +2167,83 @@ function ResumoView({
         <QuickBankAction icon={<Users size={18}/>} label="Emprestar" onClick={() => onAtalho('devedor')} />
         <QuickBankAction icon={<Bookmark size={18}/>} label="Dívida 0%" onClick={() => onAtalho('divida_aparte')} />
       </div>
+
+      {/* Card Saldos Reais em Conta Bancária (Conciliação) */}
+      {bancosContas.length > 0 && (
+        <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-4 space-y-3">
+          <div className="flex justify-between items-center">
+            <div>
+              <span className="text-[11px] font-medium text-zinc-400 flex items-center gap-1.5">
+                <Wallet size={13} className="text-emerald-400" /> Saldos Reais em Conta
+              </span>
+              <p className="text-lg font-bold text-zinc-100 tabular-nums mt-0.5">
+                R$ {formatMoney(saldoTotalBancos, hideValues)}
+              </p>
+            </div>
+            <button
+              onClick={onAbrirGerenciarBancos}
+              className="text-[11px] font-medium text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 px-2.5 py-1.5 rounded-lg"
+            >
+              Conciliar Contas
+            </button>
+          </div>
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            {bancosContas.map(b => {
+              const editando = editSaldoId === b.id;
+              return (
+                <div
+                  key={b.id}
+                  className="min-w-[138px] bg-[#16181f] border border-[#222530] rounded-xl p-2.5 flex flex-col justify-between gap-1.5 shrink-0"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: b.cor || '#10b981' }} />
+                      <span className="text-[11px] font-semibold text-zinc-200 truncate">{b.nome}</span>
+                    </div>
+                    {!editando && onAtualizarBancoConta && (
+                      <button
+                        onClick={() => { setEditSaldoId(b.id); setEditSaldoVal(String(b.saldo_atual || 0)); }}
+                        className="text-zinc-500 hover:text-emerald-400 p-0.5"
+                        title="Ajustar saldo real"
+                      >
+                        <Edit size={11} />
+                      </button>
+                    )}
+                  </div>
+                  {editando ? (
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        step="any"
+                        value={editSaldoVal}
+                        onChange={e => setEditSaldoVal(e.target.value)}
+                        className="w-full bg-[#121318] border border-emerald-500/40 rounded px-1.5 py-1 text-[11px] font-bold text-white outline-none"
+                        autoFocus
+                      />
+                      <button
+                        onClick={async () => {
+                          await onAtualizarBancoConta({ ...b, saldo_atual: parseCurrency(editSaldoVal) });
+                          setEditSaldoId(null);
+                        }}
+                        className="p-1 rounded bg-emerald-600 text-white"
+                      >
+                        <CheckCircle size={12} />
+                      </button>
+                      <button onClick={() => setEditSaldoId(null)} className="p-1 rounded bg-zinc-800 text-zinc-400">
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <p className={`text-xs font-bold tabular-nums ${Number(b.saldo_atual || 0) < 0 ? 'text-rose-400' : 'text-zinc-100'}`}>
+                      R$ {formatMoney(b.saldo_atual || 0, hideValues)}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Card Patrimônio Global Consolidado + Meta Financeira */}
       <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-5">
@@ -2030,15 +2424,18 @@ function ResumoView({
 function ContasFixasView({
   todosLancamentos,
   contasDoMes,
+  amortizacoesHistorico = [],
   mesNome,
   hideValues,
   onNovaConta,
+  onAbrirComprovante,
   onReplicarMesAnterior,
   onEdit,
   onDelete,
   onStatusChange,
   dividasFuturas = [],
   regrasLugares = [],
+  onAbrirAmortizacao,
   onNovaDividaFutura,
   onEditarDividaFutura,
   onExcluirDividaFutura,
@@ -2047,6 +2444,7 @@ function ContasFixasView({
 }) {
   const [filtroTipo, setFiltroTipo] = useState('todos'); // 'todos', 'imovel', 'fixas', 'pix'
   const [busca, setBusca] = useState('');
+  const [histAmortAberto, setHistAmortAberto] = useState({});
 
   // Acumulado Histórico do Imóvel / Apartamento (Parcelas vs. Juros de Obra)
   const resumoImovelHistorico = useMemo(() => {
@@ -2082,35 +2480,43 @@ function ContasFixasView({
     };
   }, [todosLancamentos, contasDoMes]);
 
-  // Cálculo de evolução de cada Contrato / Dívida Futura cadastrada
+  // Cálculo de evolução de cada Contrato / Dívida Futura cadastrada (com suporte a Adiantamento & Amortização)
   const contratosCalculados = useMemo(() => {
     return (dividasFuturas || []).map(div => {
       const valorTotal = parseCurrency(div.valorTotal ?? div.valorTotalContrato);
       const pagoAntes = parseCurrency(div.valorJaPagoAntes);
+      const totalAmortizadoExtra = parseCurrency(div.totalAmortizadoExtra);
+      const totalJurosEconomizados = parseCurrency(div.totalJurosEconomizados);
+      const parcelasEliminadasContrato = parseInt(div.parcelasEliminadas, 10) || 0;
       const termoRazao = safeString(div.razaoSocial).toLowerCase();
       const termoNome = safeString(div.nome).toLowerCase();
       const regrasVinculadas = (regrasLugares || []).filter(r => r.dividaId && r.dividaId === div.id);
 
       let pagoNoApp = 0;
       let parcelasPagasNoApp = 0;
-      let pendentesNoApp = 0;
+      let parcelasAdiantadasNoApp = 0;
+      const parcelasPendentes = [];
 
       todosLancamentos.forEach(item => {
         const desc = safeString(item.dados[8]).toLowerCase();
         const tipo = safeString(item.dados[6]).toUpperCase();
+        const status = safeString(item.dados[11]).toUpperCase();
         const val = parseCurrency(item.dados[7]);
-        const isPago = safeString(item.dados[11]).toUpperCase() === 'PAGO';
+        const isPago = status === 'PAGO';
+        const isAdiantado = status === 'ADIANTADO';
+        const isAmortRow = tipo === 'AMORTIZAÇÃO' || tipo === 'AMORTIZACAO' || item.origem === 'amortizacao';
 
         // Juros de obra do banco NUNCA abatem o saldo devedor da construtora/contrato!
         if (isJurosDeObra(item)) return;
 
+        const bateDividaId = Boolean(item.divida_id && item.divida_id === div.id);
         const bateRegraVinculada = regrasVinculadas.some(r => {
           const t = safeString(r.termo).toLowerCase();
           const n = safeString(r.nomeExibicao).toLowerCase();
           return (t && desc.includes(t)) || (n && desc.includes(n));
         });
 
-        let pertenceAoContrato = bateRegraVinculada;
+        let pertenceAoContrato = bateDividaId || bateRegraVinculada;
         if (!pertenceAoContrato) {
           if (div.ehImovel) {
             pertenceAoContrato =
@@ -2126,38 +2532,60 @@ function ContasFixasView({
         }
 
         if (pertenceAoContrato) {
-          if (isPago) {
+          if (isAmortRow) {
+            // Valor nominal abatido já é contabilizado em totalAmortizadoExtra (sem dupla contagem)
+            return;
+          }
+          if (isAdiantado) {
+            parcelasAdiantadasNoApp += 1;
+          } else if (isPago) {
             pagoNoApp += val;
             parcelasPagasNoApp += 1;
           } else {
-            pendentesNoApp += 1;
+            parcelasPendentes.push({
+              id: item.linha,
+              descricao: safeString(item.dados[8]),
+              valor: val,
+              dataVencimento: item.dados[5],
+              timestamp: parseDataBR(item.dados[5])?.getTime() || 0,
+              parcelaNumero: item.parcela_numero || 0
+            });
           }
         }
       });
 
-      const totalQuitado = pagoAntes + pagoNoApp;
+      parcelasPendentes.sort((a, b) => (a.timestamp - b.timestamp) || (a.parcelaNumero - b.parcelaNumero));
+
+      const totalQuitado = pagoAntes + pagoNoApp + totalAmortizadoExtra;
       const saldoDevedor = Math.max(0, valorTotal - totalQuitado);
       const percQuitado = valorTotal > 0 ? Math.min(100, (totalQuitado / valorTotal) * 100) : 0;
-      const totalParcelas = parseInt(div.qtdParcelasTotal ?? div.totalParcelas) || 0;
-      const parcelasRestantes = totalParcelas > 0
-        ? Math.max(0, totalParcelas - parcelasPagasNoApp)
-        : pendentesNoApp;
+      const totalParcelas = parseInt(div.qtdParcelasTotal ?? div.totalParcelas, 10) || 0;
+      const eliminadasTotal = Math.max(parcelasEliminadasContrato, parcelasAdiantadasNoApp);
+      const parcelasRestantes = parcelasPendentes.length > 0
+        ? parcelasPendentes.length
+        : (totalParcelas > 0 ? Math.max(0, totalParcelas - parcelasPagasNoApp - eliminadasTotal) : 0);
       const previsaoStr = div.previsaoTermino || (div.dataPrevistaFim ? formatDateToBR(parseDataBR(div.dataPrevistaFim)) : '');
+      const histAmort = (amortizacoesHistorico || []).filter(h => h.divida_id === div.id);
 
       return {
         ...div,
         valorTotal,
         pagoAntes,
         pagoNoApp,
+        totalAmortizadoExtra,
+        totalJurosEconomizados,
+        parcelasEliminadas: eliminadasTotal,
         totalQuitado,
         saldoDevedor,
         percQuitado,
         parcelasPagasNoApp,
         parcelasRestantes,
+        parcelasPendentes,
+        histAmort,
         previsaoStr
       };
     });
-  }, [dividasFuturas, todosLancamentos]);
+  }, [dividasFuturas, todosLancamentos, regrasLugares, amortizacoesHistorico]);
 
   let totalMes = 0;
   let totalPagoMes = 0;
@@ -2165,7 +2593,8 @@ function ContasFixasView({
 
   contasDoMes.forEach(i => {
     const v = parseCurrency(i.dados[7]);
-    const isPago = safeString(i.dados[11]).toUpperCase() === 'PAGO';
+    const st = safeString(i.dados[11]).toUpperCase();
+    const isPago = st === 'PAGO' || st === 'ADIANTADO';
     totalMes += v;
     if (isPago) totalPagoMes += v;
     else totalPendenteMes += v;
@@ -2185,8 +2614,10 @@ function ContasFixasView({
       return true;
     })
     .sort((a, b) => {
-      const aPago = safeString(a.dados[11]).toUpperCase() === 'PAGO';
-      const bPago = safeString(b.dados[11]).toUpperCase() === 'PAGO';
+      const stA = safeString(a.dados[11]).toUpperCase();
+      const stB = safeString(b.dados[11]).toUpperCase();
+      const aPago = stA === 'PAGO' || stA === 'ADIANTADO';
+      const bPago = stB === 'PAGO' || stB === 'ADIANTADO';
       if (aPago && !bPago) return 1;
       if (!aPago && bPago) return -1;
       return (parseDataBR(a.dados[5])?.getTime() || 0) - (parseDataBR(b.dados[5])?.getTime() || 0);
@@ -2201,11 +2632,20 @@ function ContasFixasView({
             <span className="text-xs font-medium text-zinc-400">Compromissos & Contas Fixas ({mesNome})</span>
             <p className="text-3xl font-bold text-zinc-100 tabular-nums mt-0.5">R$ {formatMoney(totalMes, hideValues)}</p>
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 flex-wrap justify-end">
+            {onAbrirComprovante && (
+              <button
+                onClick={onAbrirComprovante}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-2 rounded-xl text-[11px] font-semibold flex items-center gap-1 active:scale-95 transition-all"
+                title="Ler comprovante Pix, Boleto ou PDF"
+              >
+                <Camera size={13} /> Comprovante
+              </button>
+            )}
             <button
               onClick={onAbrirRegrasLugares}
               className="bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 px-2.5 py-2 rounded-xl text-[11px] font-semibold flex items-center gap-1 active:scale-95 transition-all"
-              title="Gerenciar lugares e razões sociais pré-definidas (ex: Opea Seguros, Bar do Nelson)"
+              title="Gerenciar lugares e razões sociais pré-definidas"
             >
               <Bookmark size={13} /> Lugares
             </button>
@@ -2315,8 +2755,13 @@ function ContasFixasView({
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-semibold text-zinc-100">{c.nome}</span>
                       <span className={`text-[10px] px-2 py-0.5 rounded-md font-semibold ${c.ehImovel ? 'bg-emerald-500/15 text-emerald-400' : 'bg-blue-500/15 text-blue-400'}`}>
-                        {c.ehImovel ? 'Contrato Imóvel / Construtora' : 'Dívida Futura'}
+                        {c.ehImovel ? 'Contrato Imóvel / Construtora' : 'Financiamento / Dívida'}
                       </span>
+                      {(c.sistemaAmortizacao || c.taxaJurosMensal > 0) && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-zinc-800 text-zinc-300 font-medium">
+                          {c.sistemaAmortizacao || 'PRICE'}{c.taxaJurosMensal > 0 ? ` • ${Number(c.taxaJurosMensal).toFixed(2)}% a.m.` : ''}
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-zinc-400 mt-0.5">
                       Contrato Total: <strong className="text-zinc-200">R$ {formatMoney(c.valorTotal, hideValues)}</strong>
@@ -2380,6 +2825,62 @@ function ContasFixasView({
                     </span>
                   </div>
                 </div>
+
+                {/* Banner de Juros Economizados com Adiantamentos */}
+                {(c.totalJurosEconomizados > 0 || c.parcelasEliminadas > 0) && (
+                  <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-emerald-300 font-semibold flex items-center gap-1.5">
+                      <Sparkles size={13} className="text-emerald-400 shrink-0" />
+                      Economia em juros: R$ {formatMoney(c.totalJurosEconomizados, hideValues)}
+                    </span>
+                    {c.parcelasEliminadas > 0 && (
+                      <span className="text-[10px] font-bold bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-md">
+                        -{c.parcelasEliminadas} parcela(s)
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Botão Principal: Adiantar Parcelas / Amortizar com Desconto de Juros */}
+                <div className="flex gap-2 pt-0.5">
+                  <button
+                    onClick={() => onAbrirAmortizacao && onAbrirAmortizacao(c, c.parcelasPendentes || [])}
+                    className="flex-1 bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-400 py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-95 transition-all"
+                  >
+                    <Zap size={14} /> Adiantar Parcelas / Amortizar Juros
+                  </button>
+                  {c.histAmort && c.histAmort.length > 0 && (
+                    <button
+                      onClick={() => setHistAmortAberto(prev => ({ ...prev, [c.id]: !prev[c.id] }))}
+                      className="bg-[#121318] hover:bg-zinc-800 border border-[#252830] text-zinc-300 px-3 py-2.5 rounded-xl text-[11px] font-medium flex items-center gap-1"
+                      title="Ver histórico de adiantamentos"
+                    >
+                      <History size={13} /> {c.histAmort.length}
+                    </button>
+                  )}
+                </div>
+
+                {/* Histórico Colapsável de Amortizações */}
+                {histAmortAberto[c.id] && c.histAmort?.length > 0 && (
+                  <div className="bg-[#121318] border border-[#1f2128] rounded-xl p-3 space-y-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-400 block">
+                      Histórico de Adiantamentos & Amortizações
+                    </span>
+                    {c.histAmort.map((h) => (
+                      <div key={h.id} className="flex justify-between items-center text-[11px] border-t border-[#1f2128] pt-2 first:border-t-0 first:pt-0">
+                        <div>
+                          <p className="text-zinc-200 font-medium">{h.observacao || 'Amortização extraordinária'}</p>
+                          <p className="text-[10px] text-zinc-500">
+                            {formatDateToBR(parseDataBR(h.data_amortizacao))} • Pago: R$ {formatMoney(h.valor_pago, hideValues)}
+                          </p>
+                        </div>
+                        <span className="font-bold text-emerald-400 tabular-nums shrink-0">
+                          +R$ {formatMoney(h.juros_economizados, hideValues)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -2433,16 +2934,24 @@ function ContasFixasView({
       ) : (
         <div className="space-y-2.5">
           {filtradas.map((i, idx) => {
-            const isPago = safeString(i.dados[11]).toUpperCase() === 'PAGO';
+            const stUpper = safeString(i.dados[11]).toUpperCase();
+            const isAdiantado = stUpper === 'ADIANTADO';
+            const isPago = stUpper === 'PAGO' || isAdiantado;
             const dVenc = parseDataBR(i.dados[5]);
             const tipo = safeString(i.dados[6]) || 'Conta Fixa';
             const valor = parseCurrency(i.dados[7]);
+            const valorOriginal = Number(i.valor_original || 0);
+            const jurosEcon = Number(i.juros_economizados || 0);
             const desc = safeString(i.dados[8]);
             const categoria = safeString(i.dados[9]);
             const imovel = isItemImovel(i);
 
-            let statusLabel = isPago ? "Liquidado" : "Em aberto";
-            let statusStyle = isPago ? "bg-emerald-500/10 text-emerald-400" : "bg-zinc-800 text-zinc-400";
+            let statusLabel = isAdiantado
+              ? (jurosEcon > 0 ? `⚡ Adiantada (-R$ ${formatMoney(jurosEcon, hideValues)} juros)` : '⚡ Adiantada')
+              : (isPago ? "Liquidado" : "Em aberto");
+            let statusStyle = isAdiantado
+              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+              : (isPago ? "bg-emerald-500/10 text-emerald-400" : "bg-zinc-800 text-zinc-400");
 
             if (!isPago && dVenc) {
               const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
@@ -2480,7 +2989,7 @@ function ContasFixasView({
 
                 <div className="flex flex-col items-end gap-2">
                   <p className={`text-sm font-semibold tabular-nums ${isPago ? 'text-zinc-500 line-through' : 'text-zinc-100'}`}>
-                    R$ {formatMoney(valor, hideValues)}
+                    R$ {formatMoney(isAdiantado && valorOriginal > 0 ? valorOriginal : valor, hideValues)}
                   </p>
                   <div className="flex gap-1.5">
                     <button
@@ -2882,7 +3391,7 @@ function DevedoresView({ items, hideValues, onAbrirCliente, onNovoEmprestimo, on
   const listaAparteVisivel = itensAparte
     .filter(i => mostrarConcluidos || safeString(i.dados[9]) !== 'Concluído')
     .sort((a, b) => {
-      const aP = safeString(a.dados[9]) !== 'Concluído';
+      const aP = safeString(i.dados[9]) !== 'Concluído';
       const bP = safeString(b.dados[9]) !== 'Concluído';
       if (aP && !bP) return -1;
       if (!aP && bP) return 1;
@@ -3274,8 +3783,81 @@ function ClienteDossieView({ nome, items, hideValues, onVoltar, onStatusChange, 
 // ==========================================
 // 5. ABA CARTÕES DE CRÉDITO (BUSCA, ORÇAMENTO POR CATEGORIA E FATURAS)
 // ==========================================
-function CartoesView({ items, rendaMes, tetoCartao, hideValues, onNovoGastoCartao, onAbrirImportador, onReplicarFixosCartao, onEdit, onDelete, onStatusChange, onPagarFaturaBanco, onPredefinirLugar, onAbrirRegrasLugares }) {
+function CartoesView({
+  items, todosLancamentos = [], mesAtual, anoAtual, rendaMes, tetoCartao, hideValues,
+  onNovoGastoCartao, onAbrirComprovante, onAbrirImportador, onReplicarFixosCartao,
+  onEdit, onDelete, onStatusChange, onPagarFaturaBanco, onPredefinirLugar, onAbrirRegrasLugares
+}) {
   const [busca, setBusca] = useState('');
+  const [mesRadarExpandido, setMesRadarExpandido] = useState(null);
+
+  // Radar de "Alívio de Parcelamentos": mostra quando as compras parceladas no cartão terminam e quanto liberam por mês
+  const radarAlivio = useMemo(() => {
+    const seriesMap = {};
+    const inicioMesRef = new Date(anoAtual, mesAtual, 1).getTime();
+    const mesesCurtosLocal = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+
+    (todosLancamentos || []).forEach(g => {
+      if (isContaOuImovel(g)) return;
+      const st = safeString(g.dados[11]).toUpperCase();
+      if (st === 'PAGO' || st === 'ADIANTADO') return;
+
+      const desc = safeString(g.dados[8]);
+      const mParc = desc.match(/\((\d+)\/(\d+)\)/);
+      const pNum = g.parcela_numero || (mParc ? parseInt(mParc[1], 10) : 0);
+      const pTot = g.parcela_total || (mParc ? parseInt(mParc[2], 10) : 0);
+      if (pTot <= 1) return;
+
+      const dVenc = parseDataBR(g.dados[5]);
+      if (!dVenc || dVenc.getTime() < inicioMesRef) return;
+
+      const baseNome = desc.replace(/\s*\(\d+\/\d+\)\s*$/, '').trim() || desc;
+      const banco = safeString(g.dados[10]) || 'Cartão';
+      const val = parseCurrency(g.dados[7]);
+      const chave = `${baseNome.toLowerCase()}__${banco.toLowerCase()}__${pTot}`;
+
+      if (!seriesMap[chave] || dVenc.getTime() > seriesMap[chave].ultimaData.getTime()) {
+        seriesMap[chave] = {
+          nome: baseNome,
+          banco,
+          valorMensal: val,
+          ultimaParcelaNum: pNum,
+          totalParcelas: pTot,
+          ultimaData: dVenc
+        };
+      }
+    });
+
+    const seriesAtivas = Object.values(seriesMap);
+    const totalMensalParcelado = seriesAtivas.reduce((acc, s) => acc + s.valorMensal, 0);
+
+    const alivioPorMes = {};
+    seriesAtivas.forEach(s => {
+      // O alívio efetivo no orçamento acontece no mês seguinte à última parcela
+      const dAlivio = new Date(s.ultimaData.getFullYear(), s.ultimaData.getMonth() + 1, 1);
+      const key = `${dAlivio.getFullYear()}-${String(dAlivio.getMonth() + 1).padStart(2, '0')}`;
+      if (!alivioPorMes[key]) {
+        alivioPorMes[key] = {
+          key,
+          label: `${mesesCurtosLocal[dAlivio.getMonth()]}/${String(dAlivio.getFullYear()).slice(2)}`,
+          valorLiberado: 0,
+          compras: []
+        };
+      }
+      alivioPorMes[key].valorLiberado += s.valorMensal;
+      alivioPorMes[key].compras.push(s);
+    });
+
+    const timeline = Object.values(alivioPorMes)
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .slice(0, 6);
+
+    return {
+      qtdSeries: seriesAtivas.length,
+      totalMensalParcelado,
+      timeline
+    };
+  }, [todosLancamentos, mesAtual, anoAtual]);
 
   const itensFiltrados = items.filter(i => {
     if (!busca.trim()) return true;
@@ -3321,11 +3903,20 @@ function CartoesView({ items, rendaMes, tetoCartao, hideValues, onNovoGastoCarta
             <span className="text-xs font-medium text-zinc-400">Total em Faturas de Cartão</span>
             <p className="text-3xl font-bold text-zinc-100 tabular-nums mt-0.5">R$ {formatMoney(totalGeral, hideValues)}</p>
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 flex-wrap justify-end">
+            {onAbrirComprovante && (
+              <button
+                onClick={onAbrirComprovante}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-2 rounded-xl text-[11px] font-semibold flex items-center gap-1"
+                title="Ler comprovante, foto ou e-mail bancário"
+              >
+                <Camera size={12} /> Comprovante
+              </button>
+            )}
             <button
               onClick={onAbrirRegrasLugares}
               className="bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 px-2.5 py-2 rounded-xl text-[11px] font-semibold flex items-center gap-1"
-              title="Gerenciar lugares pré-definidos (ex: Bar do Nelson -> Fastfood)"
+              title="Gerenciar lugares pré-definidos"
             >
               <Bookmark size={12} /> Lugares
             </button>
@@ -3386,6 +3977,74 @@ function CartoesView({ items, rendaMes, tetoCartao, hideValues, onNovoGastoCarta
           </div>
         )}
       </div>
+
+      {/* Radar de Alívio de Parcelamentos (Quando cada compra parcelada termina) */}
+      {radarAlivio.qtdSeries > 0 && (
+        <div className="bg-[#121318] border border-[#1f2128] rounded-2xl p-4 space-y-3">
+          <div className="flex justify-between items-center gap-2">
+            <div>
+              <span className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+                <Sparkles size={14} className="text-emerald-400" /> Radar de Alívio de Parcelamentos
+              </span>
+              <p className="text-[11px] text-zinc-400">
+                {radarAlivio.qtdSeries} compra(s) parcelada(s) ativa(s) • R$ {formatMoney(radarAlivio.totalMensalParcelado, hideValues)}/mês
+              </p>
+            </div>
+            <span className="text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-md">
+              Alívio futuro
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {radarAlivio.timeline.map((m) => {
+              const aberto = mesRadarExpandido === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setMesRadarExpandido(aberto ? null : m.key)}
+                  className={`p-2.5 rounded-xl border text-left transition-all ${
+                    aberto
+                      ? 'bg-emerald-500/10 border-emerald-500/40'
+                      : 'bg-[#16181f] border-[#222530] hover:border-zinc-700'
+                  }`}
+                >
+                  <div className="flex justify-between items-center">
+                    <span className="text-[11px] font-semibold text-zinc-300">{m.label}</span>
+                    <span className="text-[10px] text-zinc-500">{m.compras.length}x</span>
+                  </div>
+                  <p className="text-xs font-bold text-emerald-400 tabular-nums mt-0.5">
+                    +R$ {formatMoney(m.valorLiberado, hideValues)}/mês
+                  </p>
+                  <p className="text-[10px] text-zinc-500 truncate mt-0.5">
+                    {m.compras.map(c => c.nome).join(', ')}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {mesRadarExpandido && (() => {
+            const alvo = radarAlivio.timeline.find(t => t.key === mesRadarExpandido);
+            if (!alvo) return null;
+            return (
+              <div className="bg-[#16181f] border border-[#222530] rounded-xl p-3 space-y-1.5">
+                <span className="text-[10px] font-semibold text-emerald-400 block">
+                  Parcelamentos que encerram antes de {alvo.label}:
+                </span>
+                {alvo.compras.map((c, idx) => (
+                  <div key={idx} className="flex justify-between text-[11px] text-zinc-300">
+                    <span>{c.nome} ({c.banco} • {c.totalParcelas}x)</span>
+                    <span className="font-semibold text-emerald-400 tabular-nums">
+                      +R$ {formatMoney(c.valorMensal, hideValues)}/mês
+                    </span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* Barra de Pesquisa de Compras no Cartão */}
       <div className="relative">
@@ -3501,28 +4160,20 @@ function CartoesView({ items, rendaMes, tetoCartao, hideValues, onNovoGastoCarta
 }
 
 // ==========================================
-// CENTRAL DE NOTIFICAÇÕES (IN-APP + PUSH + TELEGRAM)
+// CENTRAL DE NOTIFICAÇÕES (WEB PUSH NATIVO SUPABASE + ALERTAS)
 // ==========================================
-function NotificationsDrawer({ notificacoes, hideValues, onClose, onNavigate, onDispararTelegram, showToast }) {
-  const ativarPushNavegador = async () => {
-    if (!("Notification" in window)) {
-      showToast("Este navegador não suporta notificações nativas.", "error");
-      return;
-    }
-    const perm = await Notification.requestPermission();
-    if (perm === "granted") {
-      showToast("Notificações do aparelho ativadas!");
-      const urgentes = notificacoes.filter(n => n.urgencia === 'atrasado' || n.urgencia === 'hoje');
-      if (urgentes.length > 0) {
-        new Notification("AppFinance Banking • Alertas do Dia", {
-          body: `Você possui ${urgentes.length} compromisso(s) vencendo hoje ou em atraso.`,
-          icon: "/icon.png"
-        });
-      }
-    } else {
-      showToast("Permissão de notificação negada no aparelho.", "error");
-    }
-  };
+function NotificationsDrawer({
+  notificacoes,
+  notificacoesLog = [],
+  pushStatus = {},
+  hideValues,
+  onClose,
+  onNavigate,
+  onAtivarWebPush,
+  onTestarWebPush,
+  onDispararAlertasPush
+}) {
+  const [pushBusy, setPushBusy] = useState(false);
 
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[250] flex justify-end">
@@ -3530,29 +4181,54 @@ function NotificationsDrawer({ notificacoes, hideValues, onClose, onNavigate, on
         <div className="flex justify-between items-center pb-4 border-b border-[#1f2128]">
           <div className="flex items-center gap-2">
             <Bell size={18} className="text-emerald-400" />
-            <h3 className="text-sm font-semibold text-zinc-100">Central de Notificações e Vencimentos</h3>
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-100">Central de Alertas & Push Nativo</h3>
+              <p className="text-[10px] text-zinc-400">
+                Supabase Automático (09h e 18h) • {pushStatus?.dispositivos_ativos || 0} aparelho(s) ativo(s)
+              </p>
+            </div>
           </div>
           <button onClick={onClose} className="p-2 rounded-lg bg-[#181a20] text-zinc-400"><X size={18}/></button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 my-3">
+        <div className="space-y-2 my-3">
           <button
-            onClick={ativarPushNavegador}
-            className="bg-[#181a20] hover:bg-zinc-800 border border-[#252830] text-zinc-200 py-2.5 px-3 rounded-xl text-[11px] font-medium flex items-center justify-center gap-1.5"
+            disabled={pushBusy}
+            onClick={async () => {
+              setPushBusy(true);
+              try { await onAtivarWebPush?.(); } finally { setPushBusy(false); }
+            }}
+            className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5"
           >
-            <Bell size={13} className="text-emerald-400"/> Ativar no Celular
+            <Bell size={14}/> {pushBusy ? 'Ativando...' : 'Ativar Notificações Push Neste Celular'}
           </button>
-          <button
-            onClick={onDispararTelegram}
-            className="bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 py-2.5 px-3 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5"
-          >
-            <Send size={13}/> Enviar p/ Telegram
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              disabled={pushBusy}
+              onClick={async () => {
+                setPushBusy(true);
+                try { await onTestarWebPush?.(); } finally { setPushBusy(false); }
+              }}
+              className="bg-[#181a20] hover:bg-zinc-800 border border-[#252830] text-zinc-200 py-2 px-3 rounded-xl text-[11px] font-medium flex items-center justify-center gap-1.5"
+            >
+              <Send size={12} className="text-emerald-400"/> Testar Push
+            </button>
+            <button
+              disabled={pushBusy}
+              onClick={async () => {
+                setPushBusy(true);
+                try { await onDispararAlertasPush?.(); } finally { setPushBusy(false); }
+              }}
+              className="bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 py-2 px-3 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5"
+            >
+              <Zap size={12}/> Enviar Alertas Agora
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
           {notificacoes.length === 0 ? (
-            <div className="text-center py-12 text-xs text-zinc-500">
+            <div className="text-center py-8 text-xs text-zinc-500">
               Nenhum vencimento próximo ou pendência em atraso.
             </div>
           ) : notificacoes.map(n => {
@@ -3583,6 +4259,23 @@ function NotificationsDrawer({ notificacoes, hideValues, onClose, onNavigate, on
               </div>
             );
           })}
+
+          {notificacoesLog.length > 0 && (
+            <div className="pt-3 border-t border-[#1f2128] space-y-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500 block">
+                Últimos Eventos do Servidor (Push / Gmail / Open Finance)
+              </span>
+              {notificacoesLog.slice(0, 6).map((log) => (
+                <div key={log.id} className="p-2.5 rounded-xl bg-[#16181f] border border-[#1f2128] text-[11px]">
+                  <div className="flex justify-between items-center">
+                    <span className="font-semibold text-zinc-200">{log.titulo}</span>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 uppercase">{log.canal}</span>
+                  </div>
+                  <p className="text-[10px] text-zinc-400 mt-0.5 line-clamp-2">{log.mensagem}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -3777,7 +4470,7 @@ function RolagemModal({ item, totalAtual, onClose, onSave }) {
 function LancamentoModal({
   tipo, setTipo, onClose, onSave, onSaveLote, meusBancos, infoBancos, cdiMensal,
   editItem, resgateAtivoTipo, devedorPreSelecionado, subtipoContaPre, nomesClientes, setCustomDialog,
-  regrasLugares = [], onSaveRegraRapida
+  regrasLugares = [], onSaveRegraRapida, onAbrirComprovante
 }) {
   const hojeISO = new Date().toISOString().split('T')[0];
   const bancoInicial = meusBancos[0] || 'Dinheiro';
@@ -3934,6 +4627,9 @@ function LancamentoModal({
 
         {tipo === 'escolha' ? (
           <div className="grid grid-cols-2 gap-2.5">
+            {onAbrirComprovante && (
+              <ChoiceBtn onClick={onAbrirComprovante} icon={<Camera size={22} className="text-emerald-400"/>} label="Ler Comprovante" sub="Print Pix, PDF ou Gmail" />
+            )}
             <ChoiceBtn onClick={() => setTipo('conta_fixa')} icon={<Building2 size={22} className="text-emerald-400"/>} label="Conta Fixa / Imóvel" sub="Juros obra, parcela, boleto" />
             <ChoiceBtn onClick={() => setTipo('cartao')} icon={<CreditCard size={22} className="text-blue-400"/>} label="Compra no Cartão" sub="À vista ou parcelado" />
             <ChoiceBtn onClick={() => setTipo('salario')} icon={<Banknote size={22} className="text-emerald-400"/>} label="Salário / Receita" sub="Entradas na conta" />

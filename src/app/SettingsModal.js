@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import {
   X, Sun, Moon, ShieldCheck, CreditCard, Upload, Cpu, Download, Plus, Trash2,
-  CheckCircle, Copy, Send, Smartphone, Sparkles, Lock, User, Target, Bookmark, Building2, Edit
+  CheckCircle, Copy, Send, Smartphone, Sparkles, Lock, User, Target, Bookmark, Building2, Edit,
+  Bell, Camera, Wallet, Database
 } from 'lucide-react';
 
 // =========================================================
@@ -25,8 +26,8 @@ export function detectarCategoriaAuto(texto, regrasPersonalizadas = []) {
   }
 
   // 2. Regras gerais padrão
-  if (/opea seguros|juros de obra|evolucao de obra|construtora|apartamento|condominio|incc|financiamento|iptu/.test(t)) return "Imóvel / Obra";
-  if (/bar do nelson|ifood|ifd\*|rappi|ze delivery|burger|mcdonald|bk |lanchonete|fastfood|fast food|pizzaria|acai/.test(t)) return "Fastfood";
+  if (/juros de obra|evolucao de obra|construtora|pafil|apartamento|condominio|incc|financiamento|iptu/.test(t)) return "Imóvel / Obra";
+  if (/ifood|ifd\*|rappi|ze delivery|burger|mcdonald|bk |lanchonete|fastfood|fast food|pizzaria|acai/.test(t)) return "Fastfood";
   if (/uber|99app|99\*|99 pop|posto|combustivel|gasolina|etanol|shell|ipiranga|petrobras|estacionamento|sem parar|veloe|pedagio|onibus|metro/.test(t)) return "Transporte";
   if (/restaurante|padaria|panificadora|outback|cafe|bar |churrascaria|sushi|doceria/.test(t)) return "Alimentação";
   if (/mercado|supermercado|atacadao|assai|carrefour|pao de acucar|extra|hortifruti|acougue|sacolao/.test(t)) return "Supermercado";
@@ -284,6 +285,8 @@ export function RegraLugarRapidaModal({ itemInicial, dividasFuturas = [], onClos
 export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarParcelasPlanilha }) {
   const [nome, setNome] = useState(itemInicial?.nome || '');
   const [ehImovel, setEhImovel] = useState(itemInicial ? Boolean(itemInicial.ehImovel) : true);
+  const [sistemaAmortizacao, setSistemaAmortizacao] = useState(itemInicial?.sistemaAmortizacao || 'PRICE');
+  const [taxaJurosMensal, setTaxaJurosMensal] = useState(itemInicial?.taxaJurosMensal ?? '');
   const [valorTotal, setValorTotal] = useState(itemInicial?.valorTotal || '');
   const [valorJaPagoAntes, setValorJaPagoAntes] = useState(itemInicial?.valorJaPagoAntes || 0);
   const [qtdParcelasTotal, setQtdParcelasTotal] = useState(itemInicial?.qtdParcelasTotal || 36);
@@ -302,9 +305,9 @@ export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarP
         <div className="flex justify-between items-center border-b border-[#1f2128] pb-3">
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">
-              {itemInicial ? 'Editar Contrato / Dívida Futura' : 'Cadastrar Contrato ou Dívida Futura'}
+              {itemInicial ? 'Editar Contrato / Financiamento' : 'Cadastrar Contrato ou Financiamento'}
             </h3>
-            <p className="text-[11px] text-zinc-400">Acompanhe o saldo devedor total e abata parcelas automaticamente</p>
+            <p className="text-[11px] text-zinc-400">Acompanhe o saldo devedor e adiante parcelas com redução de juros</p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg bg-[#181a20] text-zinc-400"><X size={17}/></button>
         </div>
@@ -313,10 +316,15 @@ export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarP
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
+            const txMensal = parseFloat(String(taxaJurosMensal).replace(',', '.')) || 0;
+            const txAnual = txMensal > 0 ? Number(((Math.pow(1 + txMensal / 100, 12) - 1) * 100).toFixed(2)) : 0;
             const novaDivida = {
               id: itemInicial?.id || (ehImovel ? 'contrato_apto' : `divida_${Date.now()}`),
               nome: nome.trim(),
               ehImovel,
+              sistemaAmortizacao,
+              taxaJurosMensal: txMensal,
+              taxaJurosAnual: txAnual,
               valorTotal: parseFloat(String(valorTotal).replace(',', '.')) || 0,
               valorJaPagoAntes: parseFloat(String(valorJaPagoAntes).replace(',', '.')) || 0,
               qtdParcelasTotal: parseInt(qtdParcelasTotal, 10) || 1,
@@ -422,11 +430,37 @@ export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarP
 
           <div className="grid grid-cols-2 gap-3">
             <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Sistema de Amortização</label>
+              <select
+                value={sistemaAmortizacao}
+                onChange={e => setSistemaAmortizacao(e.target.value)}
+                className={inputCls}
+              >
+                <option value="PRICE">Tabela PRICE (Parcela Fixa)</option>
+                <option value="SAC">Tabela SAC (Parcela Decrescente)</option>
+                <option value="SEM_JUROS">Sem Juros / INCC Construtora</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] text-zinc-400 block mb-1">Taxa de Juros (% ao mês)</label>
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Ex: 1.45"
+                value={taxaJurosMensal}
+                onChange={e => setTaxaJurosMensal(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
               <label className="text-[11px] text-zinc-400 block mb-1">Valor Médio Parcela (R$)</label>
               <input
                 type="number"
                 step="any"
-                placeholder="Ex: 1250"
+                placeholder="Ex: 1753"
                 value={valorParcelaPadrao}
                 onChange={e => setValorParcelaPadrao(e.target.value)}
                 className={inputCls}
@@ -436,7 +470,7 @@ export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarP
               <label className="text-[11px] text-zinc-400 block mb-1">Razão Social p/ Baixa Auto</label>
               <input
                 type="text"
-                placeholder="Ex: opea seguros"
+                placeholder="Ex: nome que vem no Pix/Boleto"
                 value={razaoSocial}
                 onChange={e => setRazaoSocial(e.target.value)}
                 className={inputCls}
@@ -444,7 +478,7 @@ export function DividaFuturaModal({ itemInicial, onClose, onSaveDivida, onGerarP
             </div>
           </div>
           <p className="text-[10px] text-zinc-500">
-            Sempre que você pagar um Pix ou Boleto para a Razão Social acima (ex: <strong>opea seguros LTDA</strong>), o app dará baixa na parcela e abaterá o valor do saldo devedor automaticamente.
+            Sempre que um pagamento ou e-mail bancário trouxer a Razão Social acima, o app dará baixa na parcela e abaterá o valor do saldo devedor automaticamente.
           </p>
 
           {!itemInicial && (
@@ -502,12 +536,20 @@ export default function SettingsModal({
   onSavePin,
   onLockNow,
   bancosRows,
+  bancosContas = [],
   onAddBanco,
+  onAtualizarBancoConta,
   onDeleteBanco,
   meusBancos,
   regrasLugares = [],
   onSaveRegrasLugares,
   dividasFuturas = [],
+  pushStatus = {},
+  notificacoesLog = [],
+  onAtivarWebPush,
+  onTestarWebPush,
+  onDispararAlertasPush,
+  onAbrirComprovante,
   onImportarLoteCartao,
   onProcessarNotificacaoAuto,
   onDispararTelegram,
@@ -532,10 +574,15 @@ export default function SettingsModal({
   const [novaCatLugar, setNovaCatLugar] = useState('');
   const [novoTipoLugar, setNovoTipoLugar] = useState('Padrao');
 
-  // Estados de Gerenciamento de Bancos
+  // Estados de Gerenciamento de Bancos & Saldos Reais
   const [novoBancoNome, setNovoBancoNome] = useState('');
-  const [novoBancoFech, setNovoBancoFech] = useState(3);
+  const [novoBancoFech, setNovoBancoFech] = useState(25);
   const [novoBancoVenc, setNovoBancoVenc] = useState(10);
+  const [novoBancoSaldo, setNovoBancoSaldo] = useState('');
+  const [novoBancoLimite, setNovoBancoLimite] = useState('');
+  const [editSaldoBancoId, setEditSaldoBancoId] = useState(null);
+  const [editSaldoValor, setEditSaldoValor] = useState('');
+  const [pushLoading, setPushLoading] = useState(false);
 
   // Estados do Importador de Faturas
   const [textoFatura, setTextoFatura] = useState('');
@@ -605,10 +652,10 @@ export default function SettingsModal({
         <div className="flex gap-1 px-4 pt-3 pb-2 border-b border-[#1f2128] overflow-x-auto no-scrollbar bg-[#0d0e13]">
           {[
             { id: 'geral', label: 'Geral & Tema', icon: <Sun size={13}/> },
+            { id: 'automacao', label: 'Push & Automação', icon: <Bell size={13}/> },
+            { id: 'bancos', label: 'Contas & Saldos', icon: <Wallet size={13}/> },
             { id: 'lugares', label: 'Lugares & Regras', icon: <Bookmark size={13}/> },
-            { id: 'bancos', label: 'Meus Bancos', icon: <CreditCard size={13}/> },
             { id: 'importar', label: 'Importar Fatura', icon: <Upload size={13}/> },
-            { id: 'automacao', label: 'Automação 100%', icon: <Cpu size={13}/> },
             { id: 'seguranca', label: 'PIN & Backup', icon: <ShieldCheck size={13}/> }
           ].map(tab => (
             <button
@@ -849,13 +896,13 @@ export default function SettingsModal({
             </div>
           )}
 
-          {/* 3. ABA GERENCIADOR DE BANCOS & CARTÕES */}
+          {/* 3. ABA GERENCIADOR DE BANCOS, CARTÕES & SALDOS REAIS */}
           {abaAtiva === 'bancos' && (
             <div className="space-y-4">
               <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-3">
-                <span className="text-xs font-semibold text-zinc-200 block">Cadastrar Novo Banco / Cartão</span>
+                <span className="text-xs font-semibold text-zinc-200 block">Cadastrar Nova Conta / Cartão (Supabase)</span>
                 <p className="text-[11px] text-zinc-400">
-                  O aplicativo calcula automaticamente a fatura de cada compra usando o dia de fechamento e vencimento do cartão.
+                  Cadastre o saldo real em conta e as datas do cartão. O saldo atualiza automaticamente quando você paga contas, faz Pix ou recebe receitas.
                 </p>
                 <input
                   type="text"
@@ -864,6 +911,30 @@ export default function SettingsModal({
                   onChange={e => setNovoBancoNome(e.target.value)}
                   className={inputCls}
                 />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Saldo Real Atual (R$)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Ex: 2450.00"
+                      value={novoBancoSaldo}
+                      onChange={e => setNovoBancoSaldo(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Limite Cartão (R$)</label>
+                    <input
+                      type="number"
+                      step="any"
+                      placeholder="Ex: 5000"
+                      value={novoBancoLimite}
+                      onChange={e => setNovoBancoLimite(e.target.value)}
+                      className={inputCls}
+                    />
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-[11px] text-zinc-400 block mb-1">Dia de Fechamento</label>
@@ -892,39 +963,114 @@ export default function SettingsModal({
                   type="button"
                   onClick={() => {
                     if (!novoBancoNome.trim()) return;
-                    onAddBanco([novoBancoNome.trim(), Number(novoBancoFech) || 1, Number(novoBancoVenc) || 10]);
+                    if (onAtualizarBancoConta) {
+                      onAtualizarBancoConta({
+                        nome: novoBancoNome.trim(),
+                        dia_fechamento: Number(novoBancoFech) || 25,
+                        dia_vencimento: Number(novoBancoVenc) || 10,
+                        saldo_atual: parseFloat(String(novoBancoSaldo).replace(',', '.')) || 0,
+                        limite_cartao: parseFloat(String(novoBancoLimite).replace(',', '.')) || 0
+                      });
+                    } else {
+                      onAddBanco([novoBancoNome.trim(), Number(novoBancoFech) || 1, Number(novoBancoVenc) || 10]);
+                    }
                     setNovoBancoNome('');
+                    setNovoBancoSaldo('');
+                    setNovoBancoLimite('');
                   }}
                   className="w-full py-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
                 >
-                  <Plus size={15}/> Adicionar Cartão na Planilha
+                  <Plus size={15}/> Salvar Conta no Supabase
                 </button>
               </div>
 
               <div className="space-y-2">
-                <span className="text-xs font-semibold text-zinc-400 block px-1">Cartões Cadastrados ({bancosRows.length})</span>
-                {bancosRows.length === 0 ? (
-                  <p className="text-xs text-zinc-500 text-center py-4">Nenhum banco cadastrado na aba meus_bancos.</p>
-                ) : bancosRows.map((b, idx) => (
-                  <div key={idx} className="p-3.5 rounded-xl bg-[#16181f] border border-[#222530] flex justify-between items-center">
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
-                        <CreditCard size={16}/>
+                <span className="text-xs font-semibold text-zinc-400 block px-1">
+                  Contas & Cartões ({bancosContas.length || bancosRows.length})
+                </span>
+                {(bancosContas.length > 0 ? bancosContas : bancosRows).map((b, idx) => {
+                  const isObj = Boolean(b.nome);
+                  const id = isObj ? b.id : b.linha;
+                  const nome = isObj ? b.nome : b.dados[0];
+                  const fech = isObj ? b.dia_fechamento : b.dados[1];
+                  const venc = isObj ? b.dia_vencimento : b.dados[2];
+                  const saldo = isObj ? Number(b.saldo_atual || 0) : 0;
+                  const cor = isObj ? (b.cor || '#10b981') : '#10b981';
+
+                  return (
+                    <div key={id || idx} className="p-3.5 rounded-xl bg-[#16181f] border border-[#222530] space-y-2.5">
+                      <div className="flex justify-between items-center">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-lg bg-[#121318] border border-[#272a34] flex items-center justify-center">
+                            <span className="w-3 h-3 rounded-full" style={{ backgroundColor: cor }} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-semibold text-zinc-100">{nome}</p>
+                            <p className="text-[11px] text-zinc-400">Fecha dia {fech || '--'} • Vence dia {venc || '--'}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className="text-right">
+                            <span className="text-[10px] text-zinc-500 block">Saldo Real</span>
+                            <span className={`text-xs font-bold tabular-nums ${saldo >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              R$ {saldo.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditSaldoBancoId(editSaldoBancoId === id ? null : id);
+                              setEditSaldoValor(String(saldo));
+                            }}
+                            className="p-2 rounded-lg bg-[#121318] text-emerald-400 hover:bg-emerald-500/15"
+                            title="Ajustar saldo real"
+                          >
+                            <Edit size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteBanco(id)}
+                            className="p-2 rounded-lg bg-[#121318] text-zinc-400 hover:text-rose-400"
+                            title="Remover conta"
+                          >
+                            <Trash2 size={14}/>
+                          </button>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-xs font-semibold text-zinc-100">{b.dados[0]}</p>
-                        <p className="text-[11px] text-zinc-400">Fecha dia {b.dados[1] || '--'} • Vence dia {b.dados[2] || '--'}</p>
-                      </div>
+
+                      {editSaldoBancoId === id && onAtualizarBancoConta && (
+                        <div className="flex gap-2 pt-2 border-t border-[#222530]">
+                          <input
+                            type="number"
+                            step="any"
+                            placeholder="Novo saldo real R$"
+                            value={editSaldoValor}
+                            onChange={e => setEditSaldoValor(e.target.value)}
+                            className="flex-1 bg-[#121318] border border-[#272a34] rounded-lg px-3 py-2 text-xs text-zinc-100 outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await onAtualizarBancoConta({
+                                id,
+                                nome,
+                                dia_fechamento: fech,
+                                dia_vencimento: venc,
+                                saldo_atual: parseFloat(String(editSaldoValor).replace(',', '.')) || 0,
+                                limite_cartao: isObj ? Number(b.limite_cartao || 0) : 0,
+                                cor
+                              });
+                              setEditSaldoBancoId(null);
+                            }}
+                            className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                          >
+                            Salvar Saldo
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    <button
-                      onClick={() => onDeleteBanco(b.linha)}
-                      className="p-2 rounded-lg bg-[#121318] text-zinc-400 hover:text-rose-400"
-                      title="Remover banco"
-                    >
-                      <Trash2 size={15}/>
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1016,59 +1162,147 @@ export default function SettingsModal({
             </div>
           )}
 
-          {/* 5. ABA AUTOMAÇÃO 100% */}
+          {/* 5. ABA PUSH NATIVO & AUTOMAÇÃO (SUPABASE — SEM MACRODROID) */}
           {abaAtiva === 'automacao' && (
             <div className="space-y-4">
-              <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-3">
-                <div className="flex items-center gap-2">
-                  <Sparkles size={15} className="text-emerald-400"/>
-                  <span className="text-xs font-semibold text-zinc-200">Testar / Lançar por Frase ou Notificação</span>
-                </div>
-                <p className="text-[11px] text-zinc-400">
-                  Teste suas regras de lugares colando uma frase (ex: <em>&quot;Pagamento realizado de R$ 1500,00 para OPEA SEGUROS LTDA&quot;</em> ou <em>&quot;Pix enviado de R$ 45,00 para Bar do Nelson&quot;</em>).
-                </p>
-                <input
-                  type="text"
-                  placeholder="Ex: Pagamento realizado de R$ 1500,00 para OPEA SEGUROS LTDA"
-                  value={textoNotifAuto}
-                  onChange={e => setTextoNotifAuto(e.target.value)}
-                  className={inputCls}
-                />
-                <button
-                  type="button"
-                  disabled={loadingAuto || !textoNotifAuto.trim()}
-                  onClick={async () => {
-                    setLoadingAuto(true);
-                    await onProcessarNotificacaoAuto(textoNotifAuto);
-                    setTextoNotifAuto('');
-                    setLoadingAuto(false);
-                  }}
-                  className="w-full py-3 rounded-xl bg-emerald-600 disabled:opacity-40 text-white text-xs font-semibold"
-                >
-                  {loadingAuto ? 'Processando...' : 'Interpretar e Lançar Automaticamente'}
-                </button>
-              </div>
-
-              <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-2.5">
+              {/* Notificações Push Nativas no Celular via Supabase + PWA */}
+              <div className="bg-[#16181f] border border-emerald-500/30 rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Smartphone size={15} className="text-emerald-400"/>
-                    <span className="text-xs font-semibold text-zinc-200">Links para o MacroDroid (Android)</span>
+                    <Bell size={16} className="text-emerald-400" />
+                    <span className="text-xs font-semibold text-zinc-100">
+                      Notificações Push Nativas (Sem MacroDroid)
+                    </span>
                   </div>
+                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${(pushStatus?.dispositivos_ativos || 0) > 0 ? 'bg-emerald-500/15 text-emerald-400' : 'bg-zinc-800 text-zinc-400'}`}>
+                    {(pushStatus?.dispositivos_ativos || 0) > 0
+                      ? `Ativo (${pushStatus.dispositivos_ativos} aparelho)`
+                      : 'Desativado'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  O servidor do <strong>Supabase</strong> dispara alertas automáticos todos os dias às <strong>09:00 e 18:00 (Brasília)</strong> direto para a barra de notificações do seu celular — mesmo com o app fechado e sem depender de MacroDroid ou Telegram.
+                </p>
+
+                <button
+                  type="button"
+                  disabled={pushLoading}
+                  onClick={async () => {
+                    if (!onAtivarWebPush) return;
+                    setPushLoading(true);
+                    try { await onAtivarWebPush(); } finally { setPushLoading(false); }
+                  }}
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold flex items-center justify-center gap-2"
+                >
+                  <Bell size={15} />
+                  {pushLoading ? 'Registrando aparelho...' : 'Ativar Notificações Push Neste Aparelho'}
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={pushLoading}
+                    onClick={async () => {
+                      if (!onTestarWebPush) return;
+                      setPushLoading(true);
+                      try { await onTestarWebPush(); } finally { setPushLoading(false); }
+                    }}
+                    className="py-2.5 rounded-xl bg-[#121318] border border-[#272a34] hover:border-emerald-500/40 text-zinc-200 text-[11px] font-semibold"
+                  >
+                    Enviar Push de Teste
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pushLoading}
+                    onClick={async () => {
+                      if (!onDispararAlertasPush) return;
+                      setPushLoading(true);
+                      try { await onDispararAlertasPush(); } finally { setPushLoading(false); }
+                    }}
+                    className="py-2.5 rounded-xl bg-[#121318] border border-[#272a34] hover:border-emerald-500/40 text-emerald-400 text-[11px] font-semibold"
+                  >
+                    Checar Vencimentos Agora
+                  </button>
+                </div>
+              </div>
+
+              {/* Captura Inteligente (Print/PDF + Gmail + Open Finance) */}
+              <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Camera size={15} className="text-emerald-400"/>
+                  <span className="text-xs font-semibold text-zinc-200">Captura de Gastos (Print/PDF, Gmail & Open Finance)</span>
                 </div>
                 <p className="text-[11px] text-zinc-400">
-                  <strong>Link 1 (Capturar Compras, Pix, Boletos e Lugares):</strong>
+                  Envie foto/print de comprovante Pix ou Boleto, sincronize e-mails dos bancos (Gmail) ou conecte via Open Finance (Pluggy).
                 </p>
-                <pre className="bg-[#121318] border border-[#1f2128] p-2.5 rounded-xl text-[10px] text-emerald-400 overflow-x-auto">
-{`https://appfinance.cravinhos-sp5.workers.dev/api/proxy?action=macro_compra&app={not_app_package}&titulo={not_title}&texto={notification}`}
-                </pre>
-                <p className="text-[11px] text-zinc-400 pt-1">
-                  <strong>Link 2 (Receber Resumo Diário de Vencimentos):</strong>
-                </p>
-                <pre className="bg-[#121318] border border-[#1f2128] p-2.5 rounded-xl text-[10px] text-emerald-400 overflow-x-auto">
-{`https://appfinance.cravinhos-sp5.workers.dev/api/proxy?action=macro_resumo`}
-                </pre>
+                {onAbrirComprovante && (
+                  <button
+                    type="button"
+                    onClick={onAbrirComprovante}
+                    className="w-full py-3 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center justify-center gap-2"
+                  >
+                    <Camera size={15}/> Abrir Central de Comprovantes, Gmail & Open Finance
+                  </button>
+                )}
+
+                <div className="pt-2 border-t border-[#222530] space-y-2">
+                  <span className="text-[11px] text-zinc-400 block">Ou teste colando uma frase / texto bancário:</span>
+                  <input
+                    type="text"
+                    placeholder="Ex: Pix enviado de R$ 45,00 para Estabelecimento"
+                    value={textoNotifAuto}
+                    onChange={e => setTextoNotifAuto(e.target.value)}
+                    className={inputCls}
+                  />
+                  <button
+                    type="button"
+                    disabled={loadingAuto || !textoNotifAuto.trim()}
+                    onClick={async () => {
+                      setLoadingAuto(true);
+                      await onProcessarNotificacaoAuto(textoNotifAuto);
+                      setTextoNotifAuto('');
+                      setLoadingAuto(false);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-[#121318] border border-[#272a34] disabled:opacity-40 text-zinc-200 text-xs font-semibold"
+                  >
+                    {loadingAuto ? 'Processando no Supabase...' : 'Interpretar e Lançar no Supabase'}
+                  </button>
+                </div>
               </div>
+
+              {/* Histórico Recente de Envios / Capturas do Servidor */}
+              {notificacoesLog.length > 0 && (
+                <div className="bg-[#16181f] border border-[#222530] rounded-xl p-4 space-y-2">
+                  <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
+                    <Database size={13} className="text-emerald-400" /> Log Recente do Servidor Supabase
+                  </span>
+                  <div className="max-h-40 overflow-y-auto space-y-1.5">
+                    {notificacoesLog.slice(0, 8).map((log, i) => (
+                      <div key={log.id || i} className="p-2.5 rounded-lg bg-[#121318] border border-[#1f2128] text-[11px]">
+                        <div className="flex justify-between items-center">
+                          <span className="font-semibold text-zinc-200">{log.titulo}</span>
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${log.status === 'enviado' || log.status === 'ok' ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400'}`}>
+                            {log.canal} • {log.status}
+                          </span>
+                        </div>
+                        <p className="text-zinc-400 text-[10px] mt-0.5 line-clamp-2">{log.mensagem}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Legado opcional */}
+              <details className="bg-[#16181f] border border-[#222530] rounded-xl p-3.5 text-[11px] text-zinc-400">
+                <summary className="cursor-pointer font-semibold text-zinc-300">
+                  Webhook Legado (MacroDroid — Opcional, agora com filtro anti-spam)
+                </summary>
+                <div className="mt-2.5 space-y-2">
+                  <pre className="bg-[#121318] border border-[#1f2128] p-2 rounded-lg text-[10px] text-emerald-400 overflow-x-auto">
+{`https://appfinance.cravinhos-sp5.workers.dev/api/proxy?action=macro_compra&app={not_app_package}&titulo={not_title}&texto={notification}`}
+                  </pre>
+                </div>
+              </details>
             </div>
           )}
 
